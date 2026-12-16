@@ -1,0 +1,31 @@
+{
+  "name": "SerialSnap — Quét & Lưu Serial Hàng Hóa",
+  "short_name": "SerialSnap",
+  "description": "Ứng dụng quét mã vạch, chụp ảnh tự nhận diện số Serial (OCR & AI Gemini) và lưu trữ hình ảnh hàng hóa ngay trên điện thoại.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F1F5F9",
+  "theme_color": "#2563EB",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
