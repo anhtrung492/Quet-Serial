@@ -97,6 +97,75 @@ export function playScanFeedback(enabled = true) {
   }
 }
 
+export function playWarningFeedback(enabled = true) {
+  if (!enabled) return;
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate([120, 60, 120]);
+    } catch {
+      // Ignore
+    }
+  }
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    if (!audioCtx) audioCtx = new AudioContextClass();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(320, audioCtx.currentTime);
+    osc.frequency.setValueAtTime(240, audioCtx.currentTime + 0.12);
+
+    gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.14, audioCtx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.26);
+  } catch {
+    // Ignore
+  }
+}
+
+export function playOrderCompleteFeedback(enabled = true) {
+  if (!enabled) return;
+  if (navigator.vibrate) {
+    try {
+      navigator.vibrate([60, 40, 60, 40, 120]);
+    } catch {
+      // Ignore
+    }
+  }
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    if (!audioCtx) audioCtx = new AudioContextClass();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    const notes = [880, 1175, 1568];
+    notes.forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const t0 = audioCtx.currentTime + idx * 0.08;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.15, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.14);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.15);
+    });
+  } catch {
+    // Ignore
+  }
+}
+
 export function formatDateTime(ts) {
   if (!ts) return '';
   const d = new Date(ts);

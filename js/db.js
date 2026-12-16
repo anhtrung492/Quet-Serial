@@ -113,12 +113,21 @@ export async function saveItemWithPhotos(itemData, photosDraft = []) {
     id: itemId,
     serial: String(itemData.serial || '').trim(),
     serialNormalized: normalizeSerial(itemData.serial),
+    orderCode: String(itemData.orderCode || '').trim(),
+    customer: String(itemData.customer || '').trim(),
     productName: String(itemData.productName || '').trim(),
     model: String(itemData.model || '').trim(),
     notes: String(itemData.notes || '').trim(),
     scanMethod: itemData.scanMethod || 'manual',
     photoCount: normalizedPhotos.length,
     coverPhotoId: normalizedPhotos[0]?.id || null,
+    syncStatus: itemData.syncStatus || {
+      drive: 'none',
+      telegram: 'none',
+      driveUrl: '',
+      telegramMsgId: '',
+      lastError: '',
+    },
     createdAt: itemData.createdAt || now,
     updatedAt: now,
   };
@@ -204,6 +213,59 @@ export async function deleteItems(itemIds) {
   for (const pid of photoIdsToDelete) photoStore.delete(pid);
 
   await txDone(tx);
+}
+
+export async function updateItemSyncStatus(itemId, syncPatch) {
+  const db = await openDB();
+  const tx = db.transaction(STORE_ITEMS, 'readwrite');
+  const store = tx.objectStore(STORE_ITEMS);
+  const item = await reqToPromise(store.get(itemId));
+  if (!item) return null;
+
+  item.syncStatus = {
+    drive: 'none',
+    telegram: 'none',
+    driveUrl: '',
+    telegramMsgId: '',
+    lastError: '',
+    ...(item.syncStatus || {}),
+    ...syncPatch,
+  };
+  item.updatedAt = Date.now();
+  store.put(item);
+  await txDone(tx);
+  return item;
+}
+
+export async function appendPhotoToItem(itemId, photoDraft) {
+  const db = await openDB();
+  const item = await getItemById(itemId);
+  if (!item) return null;
+
+  const existingPhotos = await getPhotosByItemId(itemId);
+  const now = Date.now();
+  const photo = {
+    id: generateId('photo'),
+    itemId,
+    type: photoDraft.type === 'serial' ? 'serial' : 'product',
+    blob: photoDraft.blob,
+    thumbBlob: photoDraft.thumbBlob || photoDraft.blob,
+    width: photoDraft.width || 0,
+    height: photoDraft.height || 0,
+    size: photoDraft.size || photoDraft.blob?.size || 0,
+    order: existingPhotos.length,
+    createdAt: now,
+  };
+
+  item.photoCount = existingPhotos.length + 1;
+  if (!item.coverPhotoId) item.coverPhotoId = photo.id;
+  item.updatedAt = now;
+
+  const tx = db.transaction([STORE_ITEMS, STORE_PHOTOS], 'readwrite');
+  tx.objectStore(STORE_PHOTOS).put(photo);
+  tx.objectStore(STORE_ITEMS).put(item);
+  await txDone(tx);
+  return { item, photo };
 }
 
 export async function clearAllData() {

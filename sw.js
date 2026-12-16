@@ -1,4 +1,4 @@
-const CACHE_NAME = 'serialsnap-v1.0.0';
+const CACHE_NAME = 'serialsnap-v1.1.0';
 
 const APP_SHELL = [
   './',
@@ -6,6 +6,7 @@ const APP_SHELL = [
   './manifest.json',
   './css/styles.css',
   './js/app.js',
+  './js/cloud-sync.js',
   './js/db.js',
   './js/export.js',
   './js/gemini.js',
@@ -44,8 +45,13 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Skip Google APIs completely
-  if (url.hostname.includes('googleapis.com') && !url.hostname.includes('fonts.googleapis.com')) {
+  // Skip Cloud Sync & AI APIs completely
+  if (
+    (url.hostname.includes('googleapis.com') && !url.hostname.includes('fonts.googleapis.com')) ||
+    url.hostname.includes('telegram.org') ||
+    url.hostname.includes('script.google.com') ||
+    url.hostname.includes('script.googleusercontent.com')
+  ) {
     return;
   }
 

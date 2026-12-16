@@ -4,6 +4,15 @@
 
 ## Tính năng nổi bật
 
+- **Phiên Đơn Hàng Xuất Kho:** Nhập hoặc quét mã vạch **Mã đơn hàng / Vận đơn**, Khách hàng, Số lượng dự kiến (đếm tiến độ `3 / 5` tự báo chuông khi đủ hàng) và giữ cố định đơn hàng khi quét hàng loạt.
+- **Chế độ Quét & Chụp Liên Tục (Continuous Mode):**
+  - **Quét mã liên tục:** Camera luôn mở — vừa đưa mã vạch vào là tự bíp, tự chụp ảnh tem, tự lưu ngay và chống trùng mã trong cùng đơn; bấm **`+ Chụp ảnh hàng`** ngay trên camera để gắn thêm ảnh thùng/hàng hóa mà không cần tắt camera.
+  - **Chụp OCR liên tục:** Giữ camera mở để chụp nhiều ảnh hàng hóa (`Chụp hàng`) và tem Serial liên tiếp, hỗ trợ tùy chọn **Tự lưu** ngay khi OCR nhận diện xong.
+- **Đóng dấu bằng chứng xuất kho (Watermark):** Tùy chọn tự in *Mã đơn hàng | Số Serial | Ngày giờ* lên góc dưới mỗi tấm ảnh.
+- **Lưu ảnh & đồng bộ lên Cloud tự động (không cần server):**
+  - **Google Drive + Google Sheets** (qua Google Apps Script miễn phí, dùng vĩnh viễn): Tự động tạo thư mục `SerialSnap_XuatKho / YYYY-MM / MaDonHang /` chứa ảnh và ghi nhật ký Serial + link ảnh vào Google Sheets.
+  - **Telegram Bot:** Tự động gửi album ảnh tem + ảnh hàng hóa kèm thông tin đơn hàng vào nhóm kho Telegram (có nút **Tự tìm Chat ID** không cần dò thủ công).
+  - Tự động lưu cục bộ trước (IndexedDB) và tự đồng bộ lại khi điện thoại có mạng trở lại.
 - **3 cách lấy số Serial linh hoạt:**
   1. **Quét Mã vạch / QR Code trực tiếp** (Code128, Code39, EAN-13, UPC, QR, DataMatrix...) kèm tùy chọn **tự động chụp ảnh tem** ngay khi quét xong.
   2. **Chụp ảnh tự nhận diện chữ (OCR):**
@@ -67,12 +76,15 @@ Nếu bạn thường chụp tem chữ nhỏ, in mờ hoặc có nhiều mã kh�
 ├── css/
 │   └── styles.css      # Giao diện mobile-first (hỗ trợ Light & Dark Mode)
 └── js/
-    ├── app.js          # Bộ điều khiển chính
+    ├── app.js          # Bộ điều khiển chính (phiên đơn hàng, quét liên tục, hàng đợi sync)
+    ├── cloud-sync.js   # Đồng bộ Google Drive (Apps Script) & Telegram Bot API
     ├── db.js           # Cơ sở dữ liệu cục bộ IndexedDB (items + photos)
     ├── scanner.js      # Camera trực tiếp & quét mã vạch/QR (html5-qrcode)
     ├── ocr.js          # Nhận diện chữ tại máy (Tesseract.js) & lọc số Serial
     ├── gemini.js       # Nhận diện tem bằng AI Gemini Vision API
-    ├── image-utils.js  # Nén ảnh, tạo thumbnail, cắt khung ngắm & tăng nét OCR
-    ├── export.js       # Xuất Excel (.xlsx), CSV, ZIP kèm ảnh & JSON backup
-    └── ui.js           # Thông báo toast, âm thanh bíp/rung, hộp thoại xác nhận
+    ├── image-utils.js  # Nén ảnh, watermark xuất kho, tạo thumbnail & tăng nét OCR
+    ├── export.js       # Xuất Excel (.xlsx), CSV, ZIP phân thư mục đơn hàng & JSON backup
+    └── ui.js           # Thông báo toast, âm thanh bíp/cảnh báo/đủ đơn & hộp thoại
+└── google-apps-script/
+    └── Code.gs         # Mã Google Apps Script dán vào script.google.com để nối Google Drive
 ```

@@ -38,8 +38,9 @@ function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.84) {
  * - compressed full Blob (maxDim px)
  * - thumbnail Blob (320px)
  * - dimensions & size metadata
+ * Optional watermarkText stamps order/serial/timestamp onto the bottom edge.
  */
-export async function processPhotoBlob(fileOrBlob, maxDim = 1600, quality = 0.84) {
+export async function processPhotoBlob(fileOrBlob, maxDim = 1600, quality = 0.84, watermarkText = '') {
   const img = await blobToImage(fileOrBlob);
   const srcW = img.naturalWidth || img.width;
   const srcH = img.naturalHeight || img.height;
@@ -56,6 +57,11 @@ export async function processPhotoBlob(fileOrBlob, maxDim = 1600, quality = 0.84
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, width, height);
   ctx.drawImage(img, 0, 0, width, height);
+
+  if (watermarkText) {
+    drawWatermarkBar(ctx, width, height, watermarkText);
+  }
+
   const blob = await canvasToBlob(canvas, 'image/jpeg', quality);
 
   // Thumbnail (320px)
@@ -68,7 +74,7 @@ export async function processPhotoBlob(fileOrBlob, maxDim = 1600, quality = 0.84
   const tCtx = tCanvas.getContext('2d', { alpha: false });
   tCtx.fillStyle = '#FFFFFF';
   tCtx.fillRect(0, 0, tw, th);
-  tCtx.drawImage(img, 0, 0, tw, th);
+  tCtx.drawImage(canvas, 0, 0, tw, th);
   const thumbBlob = await canvasToBlob(tCanvas, 'image/jpeg', 0.72);
 
   return {
@@ -78,6 +84,31 @@ export async function processPhotoBlob(fileOrBlob, maxDim = 1600, quality = 0.84
     height,
     size: blob.size,
   };
+}
+
+function drawWatermarkBar(ctx, width, height, text) {
+  const fontSize = Math.max(14, Math.min(30, Math.round(width * 0.024)));
+  const padY = Math.round(fontSize * 0.55);
+  const padX = Math.round(fontSize * 0.75);
+  const barH = fontSize + padY * 2;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.74)';
+  ctx.fillRect(0, height - barH, width, barH);
+
+  ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+  ctx.fillStyle = '#F8FAFC';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  // Truncate cleanly if extremely narrow photo
+  let display = String(text);
+  const maxTextW = width - padX * 2;
+  while (display.length > 12 && ctx.measureText(display).width > maxTextW) {
+    display = display.slice(0, -2) + '…';
+  }
+  ctx.fillText(display, padX, height - barH / 2);
+  ctx.restore();
 }
 
 /**

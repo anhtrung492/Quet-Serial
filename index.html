@@ -29,6 +29,10 @@
         </div>
       </div>
       <div class="header-actions">
+        <button type="button" id="btn-header-sync" class="btn-pill btn-pill-sync hidden" title="Trạng thái đồng bộ Cloud">
+          <span class="sync-dot"></span>
+          <span id="header-sync-text">Đồng bộ</span>
+        </button>
         <button type="button" id="btn-install-pwa" class="btn-pill btn-pill-primary hidden" title="Cài lên màn hình chính">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Cài App</span>
@@ -49,6 +53,74 @@
     <main class="app-main">
       <!-- ==================== VIEW 1: SCAN & ADD ==================== -->
       <section id="view-scan" class="view active" aria-label="Quét và thêm hàng hóa">
+        <!-- Warehouse Dispatch Order Session Card -->
+        <div id="order-session-card" class="card order-card">
+          <div class="order-card-head">
+            <div class="order-head-left">
+              <span class="order-icon-badge">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+              </span>
+              <div class="order-head-titles">
+                <strong>Đơn hàng xuất kho</strong>
+                <span id="order-active-summary" class="order-sub">Chưa chọn mã đơn (tùy chọn)</span>
+              </div>
+            </div>
+            <div class="order-head-right">
+              <span id="order-progress-pill" class="order-progress-pill hidden">0 món</span>
+              <button type="button" id="btn-toggle-order-card" class="icon-btn-sm" title="Mở rộng / Thu gọn" aria-label="Thu gọn đơn hàng">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="order-card-body" class="order-card-body">
+            <div class="order-input-row">
+              <div class="form-group">
+                <label for="input-order-code" class="form-label">Mã đơn hàng / Vận đơn</label>
+                <div class="input-with-actions">
+                  <input
+                    type="text"
+                    id="input-order-code"
+                    class="form-input mono-input order-code-input"
+                    list="order-code-suggestions"
+                    placeholder="VD: DH-2026-089"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                  >
+                  <button type="button" id="btn-scan-order-code" class="input-inline-btn input-inline-btn-accent" title="Quét mã vạch đơn hàng" aria-label="Quét mã đơn hàng">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="8" y1="8" x2="8" y2="16"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="16" y1="8" x2="16" y2="16"/></svg>
+                  </button>
+                </div>
+                <datalist id="order-code-suggestions"></datalist>
+              </div>
+              <div class="form-group order-target-group">
+                <label for="input-order-target" class="form-label">SL dự kiến</label>
+                <input type="number" id="input-order-target" class="form-input" min="1" max="9999" placeholder="VD: 5" inputmode="numeric">
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="input-customer" class="form-label">Khách hàng / Nơi nhận</label>
+                <input type="text" id="input-customer" class="form-input" list="customer-suggestions" placeholder="Tên khách hoặc đại lý...">
+                <datalist id="customer-suggestions"></datalist>
+              </div>
+              <div class="form-group">
+                <label for="input-default-product" class="form-label">Tên hàng chung (tùy chọn)</label>
+                <input type="text" id="input-default-product" class="form-input" list="product-name-suggestions" placeholder="Tự điền khi quét liên tục">
+              </div>
+            </div>
+
+            <div class="order-card-footer">
+              <label class="mini-switch">
+                <input type="checkbox" id="pref-keep-order" checked>
+                <span>Giữ đơn khi lưu món tiếp</span>
+              </label>
+              <button type="button" id="btn-new-order" class="btn-xs">Đơn mới</button>
+            </div>
+          </div>
+        </div>
+
         <!-- Segmented Mode Selector -->
         <div class="mode-tabs" role="tablist" aria-label="Chế độ nhập serial">
           <button type="button" class="mode-tab active" data-mode="barcode" role="tab" aria-selected="true">
@@ -87,7 +159,7 @@
               <!-- Active HUD controls -->
               <div id="barcode-hud" class="camera-hud hidden">
                 <div class="camera-hud-top">
-                  <span class="live-badge"><span class="live-dot"></span> Đang quét mã...</span>
+                  <span class="live-badge" id="barcode-live-badge"><span class="live-dot"></span> <span id="barcode-live-text">Đang quét mã...</span></span>
                   <div class="camera-hud-actions">
                     <button type="button" id="btn-barcode-torch" class="hud-btn hidden" title="Bật/tắt đèn pin" aria-label="Đèn pin">
                       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
@@ -100,19 +172,37 @@
                     </button>
                   </div>
                 </div>
+
+                <!-- Continuous scan quick-action HUD bar (bottom of live barcode viewfinder) -->
+                <div id="continuous-hud-bar" class="continuous-hud-bar hidden">
+                  <div class="continuous-hud-status">
+                    <span id="continuous-last-label" class="continuous-last-text">Chế độ quét liên tục đang bật — đưa mã vào khung</span>
+                  </div>
+                  <div class="continuous-hud-btns">
+                    <button type="button" id="btn-continuous-snap-product" class="hud-pill-btn hud-pill-green hidden">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                      <span>+ Chụp ảnh hàng</span>
+                    </button>
+                    <button type="button" id="btn-continuous-undo" class="hud-pill-btn hud-pill-warn hidden">Hoàn tác</button>
+                  </div>
+                </div>
               </div>
             </div>
 
             <!-- Secondary barcode action bar -->
-            <div class="camera-footer-bar">
-              <button type="button" id="btn-barcode-from-file" class="btn-soft">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                <span>Quét mã từ ảnh</span>
-              </button>
+            <div class="camera-footer-bar camera-footer-wrap">
+              <label class="mini-switch mini-switch-highlight" title="Quét xong tự lưu ngay và giữ camera mở để quét món tiếp theo">
+                <input type="checkbox" id="quick-continuous-scan">
+                <span>Quét liên tục</span>
+              </label>
               <label class="mini-switch" title="Tự chụp ảnh tem khi quét thành công">
                 <input type="checkbox" id="quick-auto-snap" checked>
-                <span>Tự chụp ảnh tem</span>
+                <span>Tự chụp tem</span>
               </label>
+              <button type="button" id="btn-barcode-from-file" class="btn-soft">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                <span>Từ ảnh</span>
+              </button>
             </div>
           </div>
         </div>
@@ -189,12 +279,29 @@
                     </button>
                   </div>
                 </div>
-                <div class="camera-hud-bottom">
-                  <button type="button" id="btn-ocr-capture" class="shutter-btn" aria-label="Chụp ảnh và nhận diện">
+                <div class="camera-hud-bottom camera-hud-bottom-ocr">
+                  <button type="button" id="btn-ocr-snap-product" class="hud-pill-btn hud-pill-green" title="Chụp thêm ảnh hàng hóa không đóng camera">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                    <span>Chụp hàng</span>
+                  </button>
+                  <button type="button" id="btn-ocr-capture" class="shutter-btn" aria-label="Chụp ảnh tem và nhận diện OCR">
                     <span class="shutter-inner"></span>
                   </button>
+                  <span id="ocr-burst-count" class="hud-count-badge">0 ảnh</span>
                 </div>
               </div>
+            </div>
+
+            <!-- Continuous OCR option & native capture buttons -->
+            <div class="camera-footer-bar">
+              <label class="mini-switch mini-switch-highlight" title="Giữ camera mở sau khi chụp để chụp ảnh hàng hóa hoặc tem tiếp theo liên tục">
+                <input type="checkbox" id="quick-continuous-ocr">
+                <span>Chụp liên tục (Giữ camera mở)</span>
+              </label>
+              <label class="mini-switch" title="Tự lưu ngay khi OCR đọc ra số Serial">
+                <input type="checkbox" id="quick-ocr-autosave">
+                <span>Tự lưu</span>
+              </label>
             </div>
 
             <!-- Native camera & gallery capture buttons (best macro autofocus on phones!) -->
@@ -389,6 +496,7 @@
               <button type="button" class="filter-pill active" data-filter="all">Tất cả</button>
               <button type="button" class="filter-pill" data-filter="today">Hôm nay</button>
               <button type="button" class="filter-pill" data-filter="photos">Có ảnh</button>
+              <button type="button" class="filter-pill" data-filter="unsynced">Chưa gửi Cloud</button>
               <button type="button" class="filter-pill" data-filter="duplicates">Trùng Serial</button>
             </div>
             <select id="sort-select" class="sort-select" aria-label="Sắp xếp">
@@ -417,7 +525,10 @@
         <!-- Summary bar -->
         <div class="list-summary" id="list-summary">
           <span id="list-summary-text">0 mặt hàng • 0 ảnh</span>
-          <button type="button" id="btn-list-quick-export" class="btn-link-primary">Xuất Excel / ZIP</button>
+          <div class="list-summary-actions">
+            <button type="button" id="btn-list-sync-pending" class="btn-link-accent hidden">Đồng bộ Cloud</button>
+            <button type="button" id="btn-list-quick-export" class="btn-link-primary">Xuất Excel / ZIP</button>
+          </div>
         </div>
 
         <!-- Items container -->
@@ -436,6 +547,152 @@
 
       <!-- ==================== VIEW 3: SETTINGS ==================== -->
       <section id="view-settings" class="view" aria-label="Cài đặt và xuất dữ liệu">
+        <!-- Card 1A: Google Drive Cloud Sync -->
+        <div class="card settings-card" id="card-drive-settings">
+          <div class="settings-card-header">
+            <div>
+              <h2 class="settings-title">Lưu ảnh lên Google Drive</h2>
+              <p class="settings-desc">Tự động tải ảnh lên Google Drive theo thư mục Tháng / Mã đơn hàng và ghi nhật ký vào Google Sheets.</p>
+            </div>
+            <span id="drive-badge" class="status-badge status-neutral">Chưa cài</span>
+          </div>
+
+          <div class="form-group">
+            <label for="input-drive-url" class="form-label">URL Google Apps Script Web App</label>
+            <input
+              type="url"
+              id="input-drive-url"
+              class="form-input mono-input"
+              placeholder="https://script.google.com/macros/s/.../exec"
+              autocomplete="off"
+              spellcheck="false"
+            >
+          </div>
+
+          <div class="form-group">
+            <label for="input-drive-folder" class="form-label">Tên thư mục gốc trên Drive</label>
+            <input type="text" id="input-drive-folder" class="form-input" placeholder="SerialSnap_XuatKho" value="SerialSnap_XuatKho">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>Phân thư mục theo Mã đơn hàng</strong>
+              <span>Tự tạo thư mục riêng cho từng đơn hàng (VD: 2026-12 / DH-089)</span>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pref-drive-group-order" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>Tự động đẩy lên Drive khi lưu</strong>
+              <span>Gửi ngầm ngay sau khi lưu/quét liên tục (tự thử lại khi có mạng)</span>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pref-drive-auto">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-btn-row">
+            <button type="button" id="btn-save-drive" class="btn btn-primary btn-sm">Lưu Drive</button>
+            <button type="button" id="btn-test-drive" class="btn btn-secondary btn-sm">Kiểm tra</button>
+            <button type="button" id="btn-clear-drive" class="btn btn-ghost-danger btn-sm">Xóa</button>
+          </div>
+
+          <details class="guide-details">
+            <summary>Hướng dẫn kết nối Google Drive miễn phí (3 phút, dùng vĩnh viễn)</summary>
+            <div class="guide-action-bar">
+              <button type="button" id="btn-copy-apps-script" class="btn-xs btn-xs-accent">Sao chép mã Apps Script</button>
+            </div>
+            <ol class="guide-steps">
+              <li>Mở <a href="https://script.google.com" target="_blank" rel="noopener noreferrer">script.google.com</a> bằng tài khoản Google Drive của bạn → bấm <strong>Dự án mới (New project)</strong>.</li>
+              <li>Xóa code mặc định, bấm nút <strong>Sao chép mã Apps Script</strong> ở trên rồi dán vào và bấm Lưu (<code>Ctrl+S</code>).</li>
+              <li>Bấm <strong>Triển khai (Deploy)</strong> → <strong>Tùy chọn triển khai mới (New deployment)</strong> → chọn loại <strong>Ứng dụng web (Web app)</strong>.</li>
+              <li>Chọn <em>Thực thi với tư cách:</em> <strong>Tôi (Me)</strong> và <em>Ai có quyền truy cập:</em> <strong>Bất kỳ ai (Anyone)</strong> → bấm <strong>Triển khai</strong> và cấp quyền Drive/Sheets.</li>
+              <li>Sao chép URL kết thúc bằng <code>/exec</code> dán vào ô trên và bấm <strong>Lưu Drive</strong> → <strong>Kiểm tra</strong>.</li>
+            </ol>
+          </details>
+        </div>
+
+        <!-- Card 1B: Telegram Cloud Sync -->
+        <div class="card settings-card" id="card-telegram-settings">
+          <div class="settings-card-header">
+            <div>
+              <h2 class="settings-title">Lưu ảnh &amp; Báo cáo qua Telegram</h2>
+              <p class="settings-desc">Gửi ảnh tem, ảnh hàng hóa và số Serial ngay vào nhóm kho hoặc tin nhắn lưu trữ Telegram.</p>
+            </div>
+            <span id="tg-badge" class="status-badge status-neutral">Chưa cài</span>
+          </div>
+
+          <div class="form-group">
+            <label for="input-tg-token" class="form-label">Telegram Bot Token</label>
+            <div class="input-with-actions">
+              <input
+                type="password"
+                id="input-tg-token"
+                class="form-input mono-input"
+                placeholder="123456789:ABCdefGHI..."
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <button type="button" id="btn-toggle-tg-vis" class="input-inline-btn" title="Hiện/ẩn Bot Token" aria-label="Hiện hoặc ẩn token">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="input-tg-chat-id" class="form-label">Chat ID / Group ID</label>
+              <input type="text" id="input-tg-chat-id" class="form-input mono-input" placeholder="-1001234567890" spellcheck="false">
+            </div>
+            <div class="form-group">
+              <label for="input-tg-thread-id" class="form-label">Topic ID (tùy chọn)</label>
+              <input type="text" id="input-tg-thread-id" class="form-input mono-input" placeholder="Để trống nếu không dùng" spellcheck="false">
+            </div>
+          </div>
+
+          <div class="tg-detect-row">
+            <button type="button" id="btn-detect-tg-chat" class="btn-xs btn-xs-accent">Tự tìm Chat ID gần nhất</button>
+            <span class="text-muted-xs">Nhắn 1 tin cho bot hoặc trong nhóm có bot rồi bấm nút này</span>
+          </div>
+          <div id="tg-detected-chats" class="chip-list hidden"></div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>Tự động gửi qua Telegram khi lưu</strong>
+              <span>Tự gửi album ảnh &amp; mã đơn hàng ngay khi quét/lưu hàng hóa</span>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pref-tg-auto">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="settings-btn-row">
+            <button type="button" id="btn-save-tg" class="btn btn-primary btn-sm">Lưu Telegram</button>
+            <button type="button" id="btn-test-tg" class="btn btn-secondary btn-sm">Gửi thử</button>
+            <button type="button" id="btn-clear-tg" class="btn btn-ghost-danger btn-sm">Xóa</button>
+          </div>
+
+          <details class="guide-details">
+            <summary>Cách tạo Telegram Bot miễn phí trong 1 phút</summary>
+            <ol class="guide-steps">
+              <li>Mở Telegram, tìm tài khoản chính chủ <strong>@BotFather</strong> → nhắn lệnh <code>/newbot</code>.</li>
+              <li>Đặt tên bot (VD: <em>Kho Xuat Hang</em>) và username kết thúc bằng <code>bot</code> → sao chép <strong>Bot Token</strong> dán vào ô trên.</li>
+              <li>Bấm vào link bot vừa tạo và nhấn <strong>Start</strong> (hoặc thêm bot vào nhóm kho Telegram rồi nhắn 1 tin bất kỳ).</li>
+              <li>Quay lại đây bấm <strong>Tự tìm Chat ID gần nhất</strong> → chạm vào nhóm/tài khoản hiện ra → bấm <strong>Lưu Telegram</strong> và <strong>Gửi thử</strong>.</li>
+            </ol>
+          </details>
+
+          <button type="button" id="btn-sync-all-pending" class="btn btn-secondary btn-block">
+            Đồng bộ ngay tất cả mục chưa gửi lên Cloud
+          </button>
+        </div>
+
         <!-- Card 1: Gemini AI OCR -->
         <div class="card settings-card">
           <div class="settings-card-header">
@@ -561,6 +818,28 @@
         <!-- Card 3: Scanner & Photo Preferences -->
         <div class="card settings-card">
           <h2 class="settings-title">Tùy chỉnh Quét &amp; Giao diện</h2>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>Chế độ quét mã liên tục</strong>
+              <span>Quét xong tự lưu và giữ camera mở để quét hàng loạt cho đơn hàng</span>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pref-continuous-scan">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>Đóng dấu thông tin lên góc ảnh (Watermark)</strong>
+              <span>Tự in Mã đơn, Số Serial và ngày giờ lên ảnh làm bằng chứng xuất kho</span>
+            </div>
+            <label class="toggle-switch">
+              <input type="checkbox" id="pref-watermark">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
 
           <div class="setting-row">
             <div class="setting-info">
@@ -697,6 +976,15 @@
       <div class="sheet-body">
         <div class="detail-meta-grid" id="detail-meta-grid"></div>
         <div id="detail-notes-wrap" class="detail-notes hidden"></div>
+
+        <!-- Cloud sync status & quick manual upload -->
+        <div id="detail-sync-box" class="detail-sync-box">
+          <div class="detail-sync-statuses" id="detail-sync-statuses"></div>
+          <div class="detail-sync-actions">
+            <a id="btn-detail-open-drive" class="btn-xs btn-xs-accent hidden" target="_blank" rel="noopener noreferrer">Mở Drive</a>
+            <button type="button" id="btn-detail-sync" class="btn-xs">Gửi Drive / Telegram</button>
+          </div>
+        </div>
 
         <div class="detail-photos-header">
           <strong id="detail-photos-title">Hình ảnh đính kèm</strong>

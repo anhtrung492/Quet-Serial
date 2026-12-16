@@ -17,18 +17,24 @@ import {
   triggerDownload,
 } from './ui.js';
 
-function buildPhotoFilename(item, photo, index) {
+function buildPhotoRelativePath(item, photo, index) {
   const safeSerial = sanitizeFilename(item.serial || item.id);
   const num = String(index + 1).padStart(2, '0');
   const tag = photo.type === 'serial' ? 'tem-serial' : 'hang-hoa';
-  return `${safeSerial}_${num}_${tag}.jpg`;
+  const fileName = `${safeSerial}_${num}_${tag}.jpg`;
+  if (item.orderCode) {
+    return `${sanitizeFilename(item.orderCode)}/${fileName}`;
+  }
+  return fileName;
 }
 
 function buildRowsData(itemsWithPhotos) {
   return itemsWithPhotos.map(({ item, photos }, idx) => {
-    const fileNames = photos.map((p, i) => buildPhotoFilename(item, p, i));
+    const fileNames = photos.map((p, i) => buildPhotoRelativePath(item, p, i));
     return {
       stt: idx + 1,
+      orderCode: item.orderCode || '',
+      customer: item.customer || '',
       serial: item.serial || '',
       productName: item.productName || '',
       model: item.model || '',
@@ -36,6 +42,7 @@ function buildRowsData(itemsWithPhotos) {
       scanMethod: methodLabel(item.scanMethod),
       photoCount: photos.length,
       photoFiles: fileNames.join('; '),
+      driveUrl: item.syncStatus?.driveUrl || '',
       createdAt: formatDateTime(item.createdAt),
     };
   });
@@ -60,6 +67,8 @@ function buildExcelBuffer(rowsData) {
 
   const headers = [
     'STT',
+    'Mã đơn hàng',
+    'Khách hàng',
     'Số Serial',
     'Tên hàng hóa',
     'Model / Mã SP',
@@ -67,6 +76,7 @@ function buildExcelBuffer(rowsData) {
     'Cách nhập',
     'Số ảnh',
     'Tên file ảnh',
+    'Link Drive',
     'Thời gian lưu',
   ];
 
@@ -74,6 +84,8 @@ function buildExcelBuffer(rowsData) {
     headers,
     ...rowsData.map((r) => [
       r.stt,
+      r.orderCode,
+      r.customer,
       r.serial,
       r.productName,
       r.model,
@@ -81,36 +93,36 @@ function buildExcelBuffer(rowsData) {
       r.scanMethod,
       r.photoCount,
       r.photoFiles,
+      r.driveUrl,
       r.createdAt,
     ]),
   ];
 
   const ws = window.XLSX.utils.aoa_to_sheet(aoa);
 
-  // Force every Serial cell (column B, index 1) and Model cell (column D, index 3) to string type
-  // so Excel never converts long numeric serials into 1.23E+15 or drops leading zeros!
+  // Force OrderCode (col 1), Serial (col 3), and Model (col 5) to Text so leading zeros stay intact
   for (let row = 1; row <= rowsData.length; row++) {
-    const serialAddr = window.XLSX.utils.encode_cell({ r: row, c: 1 });
-    if (ws[serialAddr]) {
-      ws[serialAddr].t = 's';
-      ws[serialAddr].z = '@';
-    }
-    const modelAddr = window.XLSX.utils.encode_cell({ r: row, c: 3 });
-    if (ws[modelAddr]) {
-      ws[modelAddr].t = 's';
-      ws[modelAddr].z = '@';
+    for (const colIdx of [1, 3, 5]) {
+      const addr = window.XLSX.utils.encode_cell({ r: row, c: colIdx });
+      if (ws[addr]) {
+        ws[addr].t = 's';
+        ws[addr].z = '@';
+      }
     }
   }
 
   ws['!cols'] = [
     { wch: 6 },
-    { wch: 24 },
-    { wch: 26 },
     { wch: 18 },
-    { wch: 30 },
-    { wch: 15 },
+    { wch: 20 },
+    { wch: 24 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 26 },
+    { wch: 14 },
     { wch: 8 },
     { wch: 36 },
+    { wch: 32 },
     { wch: 18 },
   ];
 
@@ -130,6 +142,8 @@ function csvEscape(value) {
 function buildCsvString(rowsData) {
   const headers = [
     'STT',
+    'Mã đơn hàng',
+    'Khách hàng',
     'Số Serial',
     'Tên hàng hóa',
     'Model / Mã SP',
@@ -137,16 +151,17 @@ function buildCsvString(rowsData) {
     'Cách nhập',
     'Số ảnh',
     'Tên file ảnh',
+    'Link Drive',
     'Thời gian lưu',
   ];
 
   const lines = [headers.map(csvEscape).join(',')];
   for (const r of rowsData) {
-    // Prefix pure long numeric serials with tab or Excel text protection if needed?
-    // Keep clean CSV value, and add UTF-8 BOM for proper Vietnamese rendering in Excel.
     lines.push(
       [
         r.stt,
+        r.orderCode,
+        r.customer,
         r.serial,
         r.productName,
         r.model,
@@ -154,6 +169,7 @@ function buildCsvString(rowsData) {
         r.scanMethod,
         r.photoCount,
         r.photoFiles,
+        r.driveUrl,
         r.createdAt,
       ]
         .map(csvEscape)
@@ -170,10 +186,11 @@ function buildHtmlReport(itemsWithPhotos) {
       const photosHtml = photos.length
         ? photos
             .map((p, i) => {
-              const fn = buildPhotoFilename(item, p, i);
+              const relPath = buildPhotoRelativePath(item, p, i);
+              const hrefPath = relPath.split('/').map(encodeURIComponent).join('/');
               const label = p.type === 'serial' ? 'Tem Serial' : 'Hàng hóa';
-              return `<a href="./photos/${encodeURIComponent(fn)}" target="_blank" class="thumb-link">
-                <img src="./photos/${encodeURIComponent(fn)}" alt="${escapeHtml(label)}">
+              return `<a href="./photos/${hrefPath}" target="_blank" class="thumb-link">
+                <img src="./photos/${hrefPath}" alt="${escapeHtml(label)}">
                 <span>${escapeHtml(label)}</span>
               </a>`;
             })
@@ -182,6 +199,7 @@ function buildHtmlReport(itemsWithPhotos) {
 
       return `<tr>
         <td>${idx + 1}</td>
+        <td class="mono"><strong>${escapeHtml(item.orderCode || '—')}</strong><br><span class="muted">${escapeHtml(item.customer || '')}</span></td>
         <td class="mono"><strong>${escapeHtml(item.serial)}</strong></td>
         <td>${escapeHtml(item.productName || '—')}</td>
         <td class="mono">${escapeHtml(item.model || '—')}</td>
@@ -196,7 +214,7 @@ function buildHtmlReport(itemsWithPhotos) {
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <title>Báo cáo danh sách Serial hàng hóa</title>
+  <title>Báo cáo xuất kho Serial &amp; Hình ảnh</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 24px; color: #0F172A; background: #F8FAFC; }
     h1 { margin: 0 0 4px; font-size: 22px; }
@@ -205,7 +223,7 @@ function buildHtmlReport(itemsWithPhotos) {
     th, td { padding: 10px 12px; border-bottom: 1px solid #E2E8F0; text-align: left; vertical-align: top; font-size: 13.5px; }
     th { background: #1E293B; color: #FFF; font-weight: 600; }
     .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-    .muted { color: #94A3B8; font-size: 12px; }
+    .muted { color: #64748B; font-size: 12px; }
     .thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
     .thumb-link { display: inline-flex; flex-direction: column; align-items: center; text-decoration: none; color: #334155; font-size: 11px; border: 1px solid #E2E8F0; border-radius: 6px; overflow: hidden; background: #F8FAFC; }
     .thumb-link img { width: 92px; height: 68px; object-fit: cover; display: block; }
@@ -214,12 +232,13 @@ function buildHtmlReport(itemsWithPhotos) {
   </style>
 </head>
 <body>
-  <h1>Báo cáo Danh sách Serial &amp; Hình ảnh Hàng hóa</h1>
+  <h1>Báo cáo Xuất Kho — Danh sách Serial &amp; Hình ảnh Hàng hóa</h1>
   <div class="sub">Xuất từ SerialSnap • Thời gian: ${escapeHtml(generatedAt)} • Tổng cộng: ${itemsWithPhotos.length} mặt hàng</div>
   <table>
     <thead>
       <tr>
         <th>STT</th>
+        <th>Đơn hàng / Khách</th>
         <th>Số Serial</th>
         <th>Tên hàng hóa</th>
         <th>Model</th>
@@ -289,16 +308,16 @@ export async function exportToZip(items, onProgress) {
   for (const { item, photos } of hydrated) {
     for (let i = 0; i < photos.length; i++) {
       const photo = photos[i];
-      let filename = buildPhotoFilename(item, photo, i);
+      let relPath = buildPhotoRelativePath(item, photo, i);
       // Avoid filename collision if duplicate serials exist
-      const count = usedNames.get(filename) || 0;
-      usedNames.set(filename, count + 1);
+      const count = usedNames.get(relPath) || 0;
+      usedNames.set(relPath, count + 1);
       if (count > 0) {
-        filename = filename.replace(/\.jpg$/i, `_dup${count + 1}.jpg`);
+        relPath = relPath.replace(/\.jpg$/i, `_dup${count + 1}.jpg`);
       }
 
       if (photo.blob) {
-        photosFolder.file(filename, photo.blob);
+        photosFolder.file(relPath, photo.blob);
       }
       added++;
       if (totalPhotos > 0) {
