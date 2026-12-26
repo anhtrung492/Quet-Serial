@@ -436,66 +436,51 @@ export class BarcodeScannerController {
     this._rafId = requestAnimationFrame(tick);
   }
 
-  _prepareRoiCanvas(videoEl, wideMode = false) {
+  _prepareRoiCanvas(videoEl) {
     const vw = videoEl.videoWidth;
     const vh = videoEl.videoHeight;
     const guideBoxEl = document.getElementById(this.guideBoxId);
+    if (!guideBoxEl) return null;
 
-    let sx = 0;
-    let sy = 0;
-    let sw = vw;
-    let sh = vh;
-
-    if (!wideMode && guideBoxEl) {
-      const vRect = videoEl.getBoundingClientRect();
-      const gRect = guideBoxEl.getBoundingClientRect();
-      if (vRect.width > 0 && vRect.height > 0 && gRect.width > 0 && gRect.height > 0) {
-        const videoAspect = vw / vh;
-        const boxAspect = vRect.width / vRect.height;
-
-        let renderW, renderH, offsetX, offsetY;
-        if (videoAspect > boxAspect) {
-          renderH = vRect.height;
-          renderW = renderH * videoAspect;
-          offsetX = (renderW - vRect.width) / 2;
-          offsetY = 0;
-        } else {
-          renderW = vRect.width;
-          renderH = renderW / videoAspect;
-          offsetX = 0;
-          offsetY = (renderH - vRect.height) / 2;
-        }
-
-        const relX = (gRect.left - vRect.left + offsetX) / renderW;
-        const relY = (gRect.top - vRect.top + offsetY) / renderH;
-        const relW = gRect.width / renderW;
-        const relH = gRect.height / renderH;
-
-        // Generous padding so barcodes near reticle edges decode immediately
-        const padX = relW * 0.08;
-        const padY = relH * 0.22;
-        sx = Math.max(0, Math.round((relX - padX) * vw));
-        sy = Math.max(0, Math.round((relY - padY) * vh));
-        sw = Math.min(vw - sx, Math.round((relW + padX * 2) * vw));
-        sh = Math.min(vh - sy, Math.round((relH + padY * 2) * vh));
-      }
-    } else if (wideMode) {
-      // Wide center 88% x 82% scan to catch vertical / off-center barcodes
-      sx = Math.round(vw * 0.06);
-      sy = Math.round(vh * 0.09);
-      sw = Math.round(vw * 0.88);
-      sh = Math.round(vh * 0.82);
+    const vRect = videoEl.getBoundingClientRect();
+    const gRect = guideBoxEl.getBoundingClientRect();
+    if (vRect.width <= 0 || vRect.height <= 0 || gRect.width <= 0 || gRect.height <= 0) {
+      return null;
     }
 
-    if (sw < 40 || sh < 40) {
-      sx = 0;
-      sy = 0;
-      sw = vw;
-      sh = vh;
+    // Exact object-fit: cover mapping from visible guide box to source video pixels (ZERO padding outside box!)
+    const videoAspect = vw / vh;
+    const boxAspect = vRect.width / vRect.height;
+
+    let renderW, renderH, offsetX, offsetY;
+    if (videoAspect > boxAspect) {
+      renderH = vRect.height;
+      renderW = renderH * videoAspect;
+      offsetX = (renderW - vRect.width) / 2;
+      offsetY = 0;
+    } else {
+      renderW = vRect.width;
+      renderH = renderW / videoAspect;
+      offsetX = 0;
+      offsetY = (renderH - vRect.height) / 2;
     }
 
-    // Keep crisp barcode bars while capping max dimension for fast WASM throughput
-    const maxW = wideMode ? 800 : 960;
+    const relX = (gRect.left - vRect.left + offsetX) / renderW;
+    const relY = (gRect.top - vRect.top + offsetY) / renderH;
+    const relW = gRect.width / renderW;
+    const relH = gRect.height / renderH;
+
+    const sx = Math.max(0, Math.round(relX * vw));
+    const sy = Math.max(0, Math.round(relY * vh));
+    const sx2 = Math.min(vw, Math.round((relX + relW) * vw));
+    const sy2 = Math.min(vh, Math.round((relY + relH) * vh));
+    const sw = sx2 - sx;
+    const sh = sy2 - sy;
+
+    if (sw < 30 || sh < 20) return null;
+
+    // Keep razor-sharp barcode bars while capping max width for fast native & WASM decoding
+    const maxW = this.engineType === 'native' ? 1080 : 960;
     const scale = Math.min(1, maxW / sw);
     const dw = Math.max(1, Math.round(sw * scale));
     const dh = Math.max(1, Math.round(sh * scale));
@@ -511,32 +496,22 @@ export class BarcodeScannerController {
   async _decodeFrame(videoEl, sessionId) {
     if (!this._detector || !this.isRunning || sessionId !== this._sessionId) return;
 
-    let barcodes = [];
-    let refW = videoEl.videoWidth;
-    let refH = videoEl.videoHeight;
+    // Strictly scan ONLY the cropped pixels inside the visible scan box (#barcode-guide-box)
+    const roi = this._prepareRoiCanvas(videoEl);
+    if (!roi) return;
 
-    if (this.engineType === 'native') {
-      // Zero-copy GPU detection directly on <video>; every 4th frame test cropped ROI for dense/small labels
-      if (this._frameCounter % 4 === 0) {
-        const roi = this._prepareRoiCanvas(videoEl, false);
-        refW = roi.width;
-        refH = roi.height;
-        barcodes = await this._detector.detect(roi);
-      } else {
-        barcodes = await this._detector.detect(videoEl);
-      }
-    } else {
-      // WASM: fast high-res ROI on 3 of 4 frames, wide frame every 4th frame for vertical/tilted codes
-      const wide = this._frameCounter % 4 === 0;
-      const roi = this._prepareRoiCanvas(videoEl, wide);
-      refW = roi.width;
-      refH = roi.height;
-      barcodes = await this._detector.detect(roi);
-    }
-
+    const barcodes = await this._detector.detect(roi);
     if (!this.isRunning || sessionId !== this._sessionId) return;
 
-    const best = pickBestBarcode(barcodes, refW, refH);
+    // Also verify boundingBox (if present) has its center inside the ROI bounds
+    const inBounds = (barcodes || []).filter((b) => {
+      if (!b?.boundingBox) return true;
+      const cx = b.boundingBox.x + b.boundingBox.width / 2;
+      const cy = b.boundingBox.y + b.boundingBox.height / 2;
+      return cx >= 0 && cx <= roi.width && cy >= 0 && cy <= roi.height;
+    });
+
+    const best = pickBestBarcode(inBounds, roi.width, roi.height);
     if (!best) return;
 
     const decodedText = String(best.rawValue || '').trim();

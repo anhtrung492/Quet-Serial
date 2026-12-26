@@ -123,14 +123,13 @@ const state = {
   items: [],
   searchQuery: '',
   filter: 'all', // 'all' | 'today' | 'photos' | 'unsynced' | 'duplicates'
-  sort: 'newest',
   selectMode: false,
   selectedIds: new Set(),
 
   exportSubsetIds: null,
 
   // Active modals
-  detailGroup: null,
+  detailCustomerGroup: null,
   detailPhotos: [],
   lightboxPhotos: [],
   lightboxIndex: 0,
@@ -997,8 +996,8 @@ async function processSyncQueue() {
   if (state.activeView === 'list') {
     await refreshInventoryList();
   }
-  if (state.detailGroup) {
-    await refreshDetailSyncUI(state.detailGroup.itemIds);
+  if (state.detailCustomerGroup) {
+    await refreshDetailSyncUI(state.detailCustomerGroup.itemIds);
   }
   updateHeaderSyncPill();
 }
@@ -1581,24 +1580,9 @@ function getFilteredSortedItems() {
 
   const customerGroups = groupItemsByCustomerAndProduct(list, {
     allItems: state.items,
-    sort: state.sort,
   });
 
   return { list, customerGroups, dupSet };
-}
-
-function renderSyncStatusBadgesHtml(syncStatus) {
-  const ss = syncStatus || {};
-  const parts = [];
-  if (ss.drive === 'synced') parts.push('<span class="sync-badge-xs">Drive ✓</span>');
-  else if (ss.drive === 'pending') parts.push('<span class="sync-badge-xs pending">Drive…</span>');
-  else if (ss.drive === 'error') parts.push('<span class="sync-badge-xs error">Drive !</span>');
-
-  if (ss.telegram === 'synced') parts.push('<span class="sync-badge-xs">TG ✓</span>');
-  else if (ss.telegram === 'pending') parts.push('<span class="sync-badge-xs pending">TG…</span>');
-  else if (ss.telegram === 'error') parts.push('<span class="sync-badge-xs error">TG !</span>');
-
-  return parts.join('');
 }
 
 async function refreshInventoryList() {
@@ -1609,9 +1593,7 @@ async function refreshInventoryList() {
   const emptyEl = document.getElementById('list-empty');
   const summaryText = document.getElementById('list-summary-text');
 
-  const productCount = customerGroups.reduce((sum, g) => sum + g.products.length, 0);
-  const totalSerials = customerGroups.reduce((sum, g) => sum + g.totalSerials, 0);
-  summaryText.textContent = `${customerGroups.length} khách • ${productCount} hàng hóa • ${totalSerials} serial`;
+  summaryText.textContent = `${customerGroups.length} khách hàng`;
 
   const existingIds = new Set(state.items.map((i) => i.id));
   for (const id of Array.from(state.selectedIds)) {
@@ -1626,7 +1608,7 @@ async function refreshInventoryList() {
     emptyEl.classList.remove('hidden');
     const hasFilter = Boolean(state.searchQuery.trim() || state.filter !== 'all');
     document.getElementById('empty-title').textContent = hasFilter
-      ? 'Không tìm thấy mặt hàng phù hợp'
+      ? 'Không tìm thấy khách hàng phù hợp'
       : 'Chưa có hàng hóa nào';
     document.getElementById('empty-desc').textContent = hasFilter
       ? 'Thử đổi từ khóa tìm kiếm hoặc chọn bộ lọc "Tất cả".'
@@ -1639,158 +1621,75 @@ async function refreshInventoryList() {
 
   const frag = document.createDocumentFragment();
 
+  // List displays ONLY Customer Name + Date (newest on top); tap row to view full products, serials & photos
   for (const custGroup of customerGroups) {
-    const custCard = document.createElement('div');
-    custCard.className = 'customer-group-card';
+    const allSelected =
+      custGroup.itemIds.length > 0 && custGroup.itemIds.every((id) => state.selectedIds.has(id));
 
-    // Customer Group Header
-    const header = document.createElement('div');
-    header.className = 'customer-group-header';
-    header.innerHTML = `
-      <div class="customer-header-left">
-        <span class="customer-avatar">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        </span>
-        <div class="customer-header-info">
-          <span class="customer-header-name">${escapeHtml(custGroup.customerLabel)}</span>
-          <span class="customer-header-sub">${custGroup.products.length} hàng hóa • ${custGroup.totalSerials} serial${custGroup.totalPhotos ? ` • ${custGroup.totalPhotos} ảnh` : ''}</span>
-        </div>
-      </div>
+    const row = document.createElement('div');
+    row.className = `customer-list-row${allSelected ? ' selected' : ''}`;
+    row.dataset.custKey = custGroup.key;
+
+    const left = document.createElement('div');
+    left.className = 'customer-row-left';
+
+    if (state.selectMode) {
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'item-select-check';
+      cb.checked = allSelected;
+      cb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleCustomerGroupSelection(custGroup, list);
+      });
+      left.appendChild(cb);
+    }
+
+    const avatar = document.createElement('span');
+    avatar.className = 'customer-avatar';
+    avatar.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+
+    const info = document.createElement('div');
+    info.className = 'customer-row-info';
+    info.innerHTML = `
+      <span class="customer-row-name">${escapeHtml(custGroup.customerLabel)}</span>
+      <span class="customer-row-date">${escapeHtml(custGroup.dateLabel || formatDate(custGroup.latestAt))}</span>
     `;
 
+    left.append(avatar, info);
+
+    const right = document.createElement('div');
+    right.className = 'customer-row-right';
+
     if (!state.selectMode) {
-      const custShareBtn = document.createElement('button');
-      custShareBtn.type = 'button';
-      custShareBtn.className = 'customer-share-btn';
-      custShareBtn.title = `Chia sẻ tất cả hàng hóa của ${custGroup.customerLabel}`;
-      custShareBtn.innerHTML = `
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-        <span>Chia sẻ</span>
-      `;
-      custShareBtn.addEventListener('click', (e) => {
+      const shareBtn = document.createElement('button');
+      shareBtn.type = 'button';
+      shareBtn.className = 'item-share-btn';
+      shareBtn.title = 'Chia sẻ sang ứng dụng khác';
+      shareBtn.setAttribute('aria-label', `Chia sẻ ${custGroup.customerLabel}`);
+      shareBtn.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`;
+      shareBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         shareItems(custGroup.items);
       });
-      header.appendChild(custShareBtn);
+
+      const chev = document.createElement('span');
+      chev.className = 'customer-row-chevron';
+      chev.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>`;
+
+      right.append(shareBtn, chev);
     }
 
-    const body = document.createElement('div');
-    body.className = 'customer-group-body';
-
-    // Product rows inside this customer (NO images shown in list — tap "Chi tiết" to see images!)
-    for (const prodGroup of custGroup.products) {
-      const allGroupSelected =
-        prodGroup.itemIds.length > 0 && prodGroup.itemIds.every((id) => state.selectedIds.has(id));
-
-      const row = document.createElement('div');
-      row.className = `product-group-row${allGroupSelected ? ' selected' : ''}`;
-      row.dataset.groupKey = prodGroup.key;
-
-      const topRow = document.createElement('div');
-      topRow.className = 'product-row-top';
-
-      const titleWrap = document.createElement('div');
-      titleWrap.className = 'product-row-title-wrap';
-
+    row.append(left, right);
+    row.addEventListener('click', () => {
       if (state.selectMode) {
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.className = 'item-select-check';
-        cb.checked = allGroupSelected;
-        cb.addEventListener('click', (e) => {
-          e.stopPropagation();
-          toggleGroupSelection(prodGroup, list);
-        });
-        titleWrap.appendChild(cb);
+        toggleCustomerGroupSelection(custGroup, list);
+      } else {
+        openDetailModal(custGroup);
       }
+    });
 
-      const nameEl = document.createElement('span');
-      nameEl.className = 'product-group-name';
-      nameEl.textContent = prodGroup.productLabel;
-      titleWrap.appendChild(nameEl);
-
-      const badgesWrap = document.createElement('div');
-      badgesWrap.className = 'product-row-badges';
-      badgesWrap.innerHTML = `
-        <span class="serial-count-tag">${prodGroup.serialTokens.length} serial</span>
-        ${prodGroup.hasDuplicate ? '<span class="dup-tag">Trùng</span>' : ''}
-      `;
-
-      topRow.append(titleWrap, badgesWrap);
-
-      const serialBox = document.createElement('div');
-      serialBox.className = 'product-serial-box';
-      serialBox.textContent = prodGroup.combinedSerial || '—';
-
-      const footer = document.createElement('div');
-      footer.className = 'product-row-footer';
-
-      const meta = document.createElement('div');
-      meta.className = 'product-row-meta';
-      const syncBadges = renderSyncStatusBadgesHtml(prodGroup.syncStatus);
-      meta.innerHTML = `
-        <span>${escapeHtml(formatDateTime(prodGroup.latestAt))}</span>
-        ${prodGroup.photoCount > 0 ? `<span class="photo-count-pill">${prodGroup.photoCount} ảnh</span>` : ''}
-        ${syncBadges}
-      `;
-
-      const actions = document.createElement('div');
-      actions.className = 'product-row-actions';
-
-      if (!state.selectMode) {
-        const copyBtn = document.createElement('button');
-        copyBtn.type = 'button';
-        copyBtn.className = 'btn-row-action';
-        copyBtn.title = 'Sao chép Serial tổng';
-        copyBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Chép</span>`;
-        copyBtn.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          try {
-            await copyText(prodGroup.combinedSerial);
-            showToast(`Đã sao chép ${prodGroup.serialTokens.length} serial`, 'success', 1700);
-          } catch {
-            showToast('Không thể sao chép tự động', 'error');
-          }
-        });
-
-        const shareBtn = document.createElement('button');
-        shareBtn.type = 'button';
-        shareBtn.className = 'btn-row-action';
-        shareBtn.title = 'Chia sẻ sang ứng dụng khác';
-        shareBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg><span>Chia sẻ</span>`;
-        shareBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          shareItems(prodGroup.items);
-        });
-
-        const detailBtn = document.createElement('button');
-        detailBtn.type = 'button';
-        detailBtn.className = 'btn-row-action btn-row-detail';
-        detailBtn.textContent = 'Chi tiết';
-        detailBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          openDetailModal(prodGroup);
-        });
-
-        actions.append(copyBtn, shareBtn, detailBtn);
-      }
-
-      footer.append(meta, actions);
-      row.append(topRow, serialBox, footer);
-
-      row.addEventListener('click', () => {
-        if (state.selectMode) {
-          toggleGroupSelection(prodGroup, list);
-        } else {
-          openDetailModal(prodGroup);
-        }
-      });
-
-      body.appendChild(row);
-    }
-
-    custCard.append(header, body);
-    frag.appendChild(custCard);
+    frag.appendChild(row);
   }
 
   container.appendChild(frag);
@@ -1805,15 +1704,15 @@ function toggleSelectMode(forceState = null) {
   refreshInventoryList();
 }
 
-function toggleGroupSelection(prodGroup, currentList) {
-  const allSelected = prodGroup.itemIds.every((id) => state.selectedIds.has(id));
+function toggleCustomerGroupSelection(custGroup, currentList) {
+  const allSelected = custGroup.itemIds.every((id) => state.selectedIds.has(id));
   if (allSelected) {
-    prodGroup.itemIds.forEach((id) => state.selectedIds.delete(id));
+    custGroup.itemIds.forEach((id) => state.selectedIds.delete(id));
   } else {
-    prodGroup.itemIds.forEach((id) => state.selectedIds.add(id));
+    custGroup.itemIds.forEach((id) => state.selectedIds.add(id));
   }
 
-  const row = document.querySelector(`.product-group-row[data-group-key="${CSS.escape(prodGroup.key)}"]`);
+  const row = document.querySelector(`.customer-list-row[data-cust-key="${CSS.escape(custGroup.key)}"]`);
   if (row) {
     const selected = !allSelected;
     row.classList.toggle('selected', selected);
@@ -1996,96 +1895,151 @@ async function refreshDetailSyncUI(itemIds) {
   syncBtn.textContent = configured ? 'Gửi Drive / Telegram' : 'Cài Drive / Telegram';
 }
 
-async function resolveProductGroupForDetail(groupOrItemId) {
-  if (groupOrItemId && typeof groupOrItemId === 'object' && Array.isArray(groupOrItemId.items)) {
+async function resolveCustomerGroupForDetail(groupOrItemId) {
+  if (groupOrItemId && typeof groupOrItemId === 'object' && Array.isArray(groupOrItemId.products)) {
     return groupOrItemId;
   }
   const item = await getItemById(groupOrItemId);
   if (!item) return null;
 
   await loadAllItemsIntoState();
-  const custNorm = String(item.customer || '').trim().toLowerCase();
-  const prodNorm = String(item.productName || '').trim().toLowerCase();
-  const matching = state.items.filter(
-    (it) =>
-      String(it.customer || '').trim().toLowerCase() === custNorm &&
-      String(it.productName || '').trim().toLowerCase() === prodNorm
-  );
-  const groups = groupItemsByCustomerAndProduct(matching.length ? matching : [item], {
-    allItems: state.items,
-  });
-  return groups[0]?.products[0] || null;
+  const allGroups = groupItemsByCustomerAndProduct(state.items, { allItems: state.items });
+  return allGroups.find((cg) => cg.itemIds.includes(item.id)) || null;
 }
 
 async function openDetailModal(groupOrItemId) {
-  const group = await resolveProductGroupForDetail(groupOrItemId);
-  if (!group) return;
+  const custGroup = await resolveCustomerGroupForDetail(groupOrItemId);
+  if (!custGroup) return;
 
-  // Load images ONLY when the user opens Detail!
-  const photoGroups = await Promise.all(group.items.map((it) => getPhotosByItemId(it.id)));
-  const photos = photoGroups.flat();
+  // Load images per product ONLY when user taps the customer to view details!
+  const allPhotosFlat = [];
+  const productPhotosMap = new Map();
 
-  state.detailGroup = group;
-  state.detailPhotos = photos;
+  for (const prodGroup of custGroup.products) {
+    const photoLists = await Promise.all(prodGroup.items.map((it) => getPhotosByItemId(it.id)));
+    const photos = photoLists.flat();
+    productPhotosMap.set(prodGroup.key, photos);
+    allPhotosFlat.push(...photos);
+  }
+
+  state.detailCustomerGroup = custGroup;
+  state.detailPhotos = allPhotosFlat;
   revokePool('detail');
 
-  document.getElementById('detail-customer-label').textContent = group.customerLabel;
-  document.getElementById('detail-title').textContent = group.productLabel;
+  document.getElementById('detail-date-label').textContent =
+    `${custGroup.dateLabel || formatDate(custGroup.latestAt)} • ${custGroup.products.length} hàng hóa • ${custGroup.totalSerials} serial`;
+  document.getElementById('detail-title').textContent = custGroup.customerLabel;
 
-  const metaGrid = document.getElementById('detail-meta-grid');
-  metaGrid.innerHTML = `
-    <div class="detail-meta-item">
-      <span>Tên khách hàng</span>
-      <strong>${escapeHtml(group.customer || '—')}</strong>
-    </div>
-    <div class="detail-meta-item">
-      <span>Tên hàng hóa</span>
-      <strong>${escapeHtml(group.productName || '—')}</strong>
-    </div>
-    <div class="detail-meta-item">
-      <span>Tổng Serial</span>
-      <strong>${group.serialTokens.length} serial</strong>
-    </div>
-    <div class="detail-meta-item">
-      <span>Cập nhật • Ảnh</span>
-      <strong>${escapeHtml(formatDateTime(group.latestAt))} • ${photos.length} ảnh</strong>
-    </div>
-  `;
+  const productsContainer = document.getElementById('detail-products-list');
+  productsContainer.innerHTML = '';
 
-  document.getElementById('detail-serial-all').textContent = group.combinedSerial || '—';
+  for (const prodGroup of custGroup.products) {
+    const photos = productPhotosMap.get(prodGroup.key) || [];
+    const card = document.createElement('div');
+    card.className = 'detail-product-card';
 
-  await refreshDetailSyncUI(group.itemIds);
+    const head = document.createElement('div');
+    head.className = 'detail-product-head';
+    head.innerHTML = `
+      <span class="detail-product-name">${escapeHtml(prodGroup.productLabel)}</span>
+      <div class="product-row-badges">
+        <span class="serial-count-tag">${prodGroup.serialTokens.length} serial</span>
+        ${prodGroup.hasDuplicate ? '<span class="dup-tag">Trùng</span>' : ''}
+      </div>
+    `;
 
-  const photosTitle = document.getElementById('detail-photos-title');
-  const photoGrid = document.getElementById('detail-photo-grid');
-  photosTitle.textContent = photos.length ? `Hình ảnh đính kèm (${photos.length})` : 'Chưa có hình ảnh';
-  photoGrid.innerHTML = '';
+    const serialBox = document.createElement('div');
+    serialBox.className = 'detail-serial-box';
+    serialBox.textContent = prodGroup.combinedSerial || '—';
 
-  photos.forEach((photo, idx) => {
-    const tile = document.createElement('div');
-    tile.className = 'detail-photo-tile';
+    const actions = document.createElement('div');
+    actions.className = 'detail-product-actions';
 
-    const img = document.createElement('img');
-    img.src = trackUrl('detail', photo.thumbBlob || photo.blob);
-    img.alt = photo.type === 'serial' ? 'Tem Serial' : 'Hàng hóa';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn-row-action';
+    copyBtn.textContent = 'Chép Serial';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await copyText(prodGroup.combinedSerial);
+        showToast(`Đã sao chép ${prodGroup.serialTokens.length} serial`, 'success', 1700);
+      } catch {
+        showToast('Không thể sao chép tự động', 'error');
+      }
+    });
 
-    const badge = document.createElement('span');
-    badge.className = `photo-tag-badge ${photo.type === 'serial' ? 'tag-serial' : 'tag-product'}`;
-    badge.textContent = photo.type === 'serial' ? 'Tem Serial' : 'Hàng hóa';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn-row-action btn-row-detail';
+    editBtn.textContent = 'Sửa';
+    editBtn.addEventListener('click', () => startEditingGroup(prodGroup));
 
-    tile.append(img, badge);
-    tile.addEventListener('click', () =>
-      openLightbox(photos, idx, group.productName || group.customer || 'anh')
-    );
-    photoGrid.appendChild(tile);
-  });
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn-row-action btn-xs-danger';
+    delBtn.textContent = 'Xóa';
+    delBtn.addEventListener('click', async () => {
+      const ok = await showConfirm({
+        title: 'Xóa hàng hóa này?',
+        message: `Xóa "${prodGroup.productLabel}" (${prodGroup.serialTokens.length} serial) cùng toàn bộ ảnh?`,
+        okText: 'Xóa',
+      });
+      if (!ok) return;
+      await deleteItems(prodGroup.itemIds);
+      await refreshInventoryList();
+      const updatedGroups = groupItemsByCustomerAndProduct(state.items, { allItems: state.items });
+      const stillExists = updatedGroups.find((cg) => cg.key === custGroup.key);
+      if (stillExists) {
+        await openDetailModal(stillExists);
+      } else {
+        closeDetailModal();
+      }
+      showToast(`Đã xóa ${prodGroup.productLabel}`, 'success');
+    });
 
+    actions.append(copyBtn, editBtn, delBtn);
+    card.append(head, serialBox, actions);
+
+    if (photos.length > 0) {
+      const photoLabel = document.createElement('div');
+      photoLabel.className = 'detail-product-photos-label';
+      photoLabel.textContent = `Hình ảnh (${photos.length})`;
+
+      const photoGrid = document.createElement('div');
+      photoGrid.className = 'detail-photo-grid';
+
+      photos.forEach((photo, idx) => {
+        const tile = document.createElement('div');
+        tile.className = 'detail-photo-tile';
+
+        const img = document.createElement('img');
+        img.src = trackUrl('detail', photo.thumbBlob || photo.blob);
+        img.alt = photo.type === 'serial' ? 'Tem Serial' : 'Hàng hóa';
+
+        const badge = document.createElement('span');
+        badge.className = `photo-tag-badge ${photo.type === 'serial' ? 'tag-serial' : 'tag-product'}`;
+        badge.textContent = photo.type === 'serial' ? 'Tem Serial' : 'Hàng hóa';
+
+        tile.append(img, badge);
+        tile.addEventListener('click', () =>
+          openLightbox(photos, idx, prodGroup.productName || custGroup.customer || 'anh')
+        );
+        photoGrid.appendChild(tile);
+      });
+
+      card.append(photoLabel, photoGrid);
+    }
+
+    productsContainer.appendChild(card);
+  }
+
+  await refreshDetailSyncUI(custGroup.itemIds);
   document.getElementById('detail-modal').classList.remove('hidden');
 }
 
 function closeDetailModal() {
   document.getElementById('detail-modal').classList.add('hidden');
-  state.detailGroup = null;
+  state.detailCustomerGroup = null;
   state.detailPhotos = [];
   revokePool('detail');
 }
@@ -2542,11 +2496,6 @@ function bindEvents() {
     });
   });
 
-  document.getElementById('sort-select').addEventListener('change', (e) => {
-    state.sort = e.target.value;
-    refreshInventoryList();
-  });
-
   document.getElementById('btn-toggle-select').addEventListener('click', () => toggleSelectMode());
 
   document.getElementById('checkbox-select-all').addEventListener('change', (e) => {
@@ -2603,17 +2552,17 @@ function bindEvents() {
     if (e.target.id === 'detail-modal') closeDetailModal();
   });
   document.getElementById('btn-detail-copy').addEventListener('click', async () => {
-    const serial = state.detailGroup?.combinedSerial || document.getElementById('detail-serial-all').textContent;
-    if (!serial || serial === '—') return;
+    const cg = state.detailCustomerGroup;
+    if (!cg?.items?.length) return;
     try {
-      await copyText(serial);
-      showToast(`Đã sao chép Serial tổng`, 'success', 1800);
+      await copyText(buildShareText(cg.items));
+      showToast('Đã sao chép toàn bộ thông tin & Serial', 'success', 1800);
     } catch {
       showToast('Không thể sao chép tự động', 'error');
     }
   });
   document.getElementById('btn-detail-sync').addEventListener('click', async () => {
-    if (!state.detailGroup?.itemIds?.length) return;
+    if (!state.detailCustomerGroup?.itemIds?.length) return;
     const hasDrive = isDriveConfigured();
     const hasTg = isTelegramConfigured();
     if (!hasDrive && !hasTg) {
@@ -2623,7 +2572,7 @@ function bindEvents() {
       return;
     }
     showToast('Đang gửi dữ liệu & ảnh lên Cloud...', 'info', 2000);
-    for (const id of state.detailGroup.itemIds) {
+    for (const id of state.detailCustomerGroup.itemIds) {
       enqueueSyncJob({
         itemId: id,
         forceDrive: hasDrive,
@@ -2632,26 +2581,23 @@ function bindEvents() {
       });
     }
   });
-  document.getElementById('btn-detail-edit').addEventListener('click', () => {
-    if (state.detailGroup) startEditingGroup(state.detailGroup);
-  });
   document.getElementById('btn-detail-delete').addEventListener('click', async () => {
-    const group = state.detailGroup;
-    if (!group?.itemIds?.length) return;
+    const cg = state.detailCustomerGroup;
+    if (!cg?.itemIds?.length) return;
     const ok = await showConfirm({
-      title: 'Xóa hàng hóa này?',
-      message: `Xóa "${group.productLabel}" (${group.serialTokens.length} serial) của "${group.customerLabel}" cùng toàn bộ hình ảnh đính kèm?`,
+      title: 'Xóa khách hàng này?',
+      message: `Xóa toàn bộ ${cg.products.length} hàng hóa (${cg.totalSerials} serial) của "${cg.customerLabel}" ngày ${cg.dateLabel} cùng hình ảnh?`,
       okText: 'Xóa ngay',
     });
     if (!ok) return;
-    await deleteItems(group.itemIds);
+    await deleteItems(cg.itemIds);
     closeDetailModal();
     await refreshInventoryList();
-    showToast(`Đã xóa ${group.productLabel}`, 'success');
+    showToast(`Đã xóa ${cg.customerLabel}`, 'success');
   });
   document.getElementById('btn-detail-share').addEventListener('click', async () => {
-    if (!state.detailGroup?.items?.length) return;
-    await shareItems(state.detailGroup.items, state.detailPhotos);
+    if (!state.detailCustomerGroup?.items?.length) return;
+    await shareItems(state.detailCustomerGroup.items, state.detailPhotos);
   });
 
   // ==================== LIGHTBOX EVENTS ====================

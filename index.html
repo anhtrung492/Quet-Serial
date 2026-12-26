@@ -476,13 +476,6 @@
               <button type="button" class="filter-pill" data-filter="unsynced">Chưa gửi Cloud</button>
               <button type="button" class="filter-pill" data-filter="duplicates">Trùng Serial</button>
             </div>
-            <select id="sort-select" class="sort-select" aria-label="Sắp xếp">
-              <option value="newest">Mới nhất</option>
-              <option value="oldest">Cũ nhất</option>
-              <option value="customer-asc">Khách hàng A-Z</option>
-              <option value="name-asc">Tên hàng A-Z</option>
-              <option value="serial-asc">Serial A-Z</option>
-            </select>
           </div>
 
           <!-- Multi-select batch action bar -->
@@ -940,11 +933,11 @@
       <div class="sheet-handle"></div>
       <div class="sheet-header">
         <div class="sheet-title-wrap">
-          <span class="sheet-eyebrow" id="detail-customer-label">Khách hàng</span>
-          <h2 class="detail-serial-title" id="detail-title">Tên hàng hóa</h2>
+          <span class="sheet-eyebrow" id="detail-date-label">Ngày</span>
+          <h2 class="detail-serial-title" id="detail-title">Tên khách hàng</h2>
         </div>
         <div class="sheet-header-actions">
-          <button type="button" id="btn-detail-copy" class="icon-btn" title="Sao chép Serial tổng" aria-label="Sao chép">
+          <button type="button" id="btn-detail-copy" class="icon-btn" title="Sao chép tất cả Serial" aria-label="Sao chép">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           </button>
           <button type="button" id="btn-detail-close" class="icon-btn" title="Đóng" aria-label="Đóng">
@@ -954,11 +947,7 @@
       </div>
 
       <div class="sheet-body">
-        <div class="detail-meta-grid" id="detail-meta-grid"></div>
-        <div class="detail-serial-section">
-          <span class="detail-section-label">Serial tổng (cách nhau dấu ;)</span>
-          <div id="detail-serial-all" class="detail-serial-box"></div>
-        </div>
+        <div id="detail-products-list" class="detail-products-list"></div>
 
         <!-- Cloud sync status & quick manual upload -->
         <div id="detail-sync-box" class="detail-sync-box">
@@ -968,17 +957,11 @@
             <button type="button" id="btn-detail-sync" class="btn-xs">Gửi Drive / Telegram</button>
           </div>
         </div>
-
-        <div class="detail-photos-header">
-          <strong id="detail-photos-title">Hình ảnh đính kèm</strong>
-        </div>
-        <div id="detail-photo-grid" class="detail-photo-grid"></div>
       </div>
 
       <div class="sheet-footer">
         <button type="button" id="btn-detail-delete" class="btn btn-ghost-danger">Xóa</button>
-        <button type="button" id="btn-detail-share" class="btn btn-secondary">Chia sẻ</button>
-        <button type="button" id="btn-detail-edit" class="btn btn-primary">Chỉnh sửa</button>
+        <button type="button" id="btn-detail-share" class="btn btn-primary">Chia sẻ</button>
       </div>
     </div>
   </div>

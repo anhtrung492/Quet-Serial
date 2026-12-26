@@ -1,10 +1,12 @@
 /**
  * Grouping & aggregation utilities for Quét Serial.
  * Groups saved records hierarchically by:
- *   Customer -> Product Name -> Combined Serials (separated by ";")
+ *   Customer (+ Date) -> Product Name -> Combined Serials (separated by ";")
+ * Always sorted newest-first by default.
  */
 
 import { extractSerialTokens, normalizeSerial } from './db.js';
+import { formatDate } from './ui.js';
 
 export function splitDisplaySerialTokens(serial) {
   return String(serial || '')
@@ -37,20 +39,32 @@ function aggregateSyncField(items, field) {
   return 'none';
 }
 
+function getDateBucketKey(ts) {
+  if (!ts) return '0000-00-00';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /**
- * Groups items by Customer -> Product Name -> Combined Serials (separated by ";").
+ * Groups items by (Customer + Date) -> Product Name -> Combined Serials (separated by ";").
+ * Default order is always newest first.
  */
-export function groupItemsByCustomerAndProduct(items, { allItems = null, sort = 'newest' } = {}) {
+export function groupItemsByCustomerAndProduct(items, { allItems = null } = {}) {
   const dupSet = buildDuplicateSerialTokenSet(allItems || items);
   const customerMap = new Map();
 
-  // Sort input chronologically ascending so serials combine in scan/save order
+  // Process chronologically ascending so serials concatenate in natural scan/save order
   const chronological = [...(items || [])].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
 
   for (const item of chronological) {
     const rawCustomer = String(item.customer || '').trim();
     const rawProduct = String(item.productName || '').trim();
-    const custKey = rawCustomer.toLowerCase();
+    const itemTime = item.createdAt || 0;
+    const itemUpdated = item.updatedAt || itemTime;
+    const dateKey = getDateBucketKey(itemTime);
+    const dateLabel = formatDate(itemTime) || '';
+    const custKey = `${rawCustomer.toLowerCase()}@@${dateKey}`;
     const prodKey = `${custKey}::${rawProduct.toLowerCase()}`;
 
     if (!customerMap.has(custKey)) {
@@ -58,12 +72,16 @@ export function groupItemsByCustomerAndProduct(items, { allItems = null, sort = 
         key: custKey,
         customer: rawCustomer,
         customerLabel: rawCustomer || 'Chưa nhập khách hàng',
+        dateKey,
+        dateLabel,
         productsMap: new Map(),
         items: [],
+        itemIds: [],
         latestAt: 0,
         oldestAt: Infinity,
         totalSerials: 0,
         totalPhotos: 0,
+        hasDuplicate: false,
       });
     }
 
@@ -73,9 +91,7 @@ export function groupItemsByCustomerAndProduct(items, { allItems = null, sort = 
       custGroup.customerLabel = rawCustomer;
     }
     custGroup.items.push(item);
-
-    const itemTime = item.createdAt || 0;
-    const itemUpdated = item.updatedAt || itemTime;
+    custGroup.itemIds.push(item.id);
     if (itemUpdated > custGroup.latestAt) custGroup.latestAt = itemUpdated;
     if (itemTime < custGroup.oldestAt) custGroup.oldestAt = itemTime;
 
@@ -84,6 +100,7 @@ export function groupItemsByCustomerAndProduct(items, { allItems = null, sort = 
         key: prodKey,
         customer: custGroup.customer,
         customerLabel: custGroup.customerLabel,
+        dateLabel,
         productName: rawProduct,
         productLabel: rawProduct || 'Chưa nhập tên hàng hóa',
         items: [],
@@ -121,6 +138,7 @@ export function groupItemsByCustomerAndProduct(items, { allItems = null, sort = 
     const products = [];
     let custSerials = 0;
     let custPhotos = 0;
+    let custHasDup = false;
 
     for (const prodGroup of custGroup.productsMap.values()) {
       prodGroup.customer = custGroup.customer;
@@ -133,60 +151,38 @@ export function groupItemsByCustomerAndProduct(items, { allItems = null, sort = 
         driveUrl: prodGroup.items.find((it) => it.syncStatus?.driveUrl)?.syncStatus?.driveUrl || '',
       };
 
+      if (prodGroup.hasDuplicate) custHasDup = true;
       custSerials += prodGroup.serialTokens.length;
       custPhotos += prodGroup.photoCount;
       products.push(prodGroup);
     }
 
-    // Sort products within each customer group
-    switch (sort) {
-      case 'oldest':
-        products.sort((a, b) => a.oldestAt - b.oldestAt);
-        break;
-      case 'name-asc':
-        products.sort((a, b) => (a.productName || 'zzz').localeCompare(b.productName || 'zzz', 'vi'));
-        break;
-      case 'serial-asc':
-        products.sort((a, b) => (a.combinedSerial || 'zzz').localeCompare(b.combinedSerial || 'zzz', 'vi'));
-        break;
-      default:
-        products.sort((a, b) => b.latestAt - a.latestAt);
-    }
+    // Newest products first
+    products.sort((a, b) => b.latestAt - a.latestAt);
 
     customerGroups.push({
       key: custGroup.key,
       customer: custGroup.customer,
       customerLabel: custGroup.customerLabel,
+      dateKey: custGroup.dateKey,
+      dateLabel: custGroup.dateLabel,
       products,
       items: custGroup.items,
+      itemIds: custGroup.itemIds,
       latestAt: custGroup.latestAt,
       oldestAt: custGroup.oldestAt,
       totalSerials: custSerials,
       totalPhotos: custPhotos,
+      hasDuplicate: custHasDup,
+      syncStatus: {
+        drive: aggregateSyncField(custGroup.items, 'drive'),
+        telegram: aggregateSyncField(custGroup.items, 'telegram'),
+        driveUrl: custGroup.items.find((it) => it.syncStatus?.driveUrl)?.syncStatus?.driveUrl || '',
+      },
     });
   }
 
-  // Sort customer groups
-  switch (sort) {
-    case 'oldest':
-      customerGroups.sort((a, b) => a.oldestAt - b.oldestAt);
-      break;
-    case 'customer-asc':
-      customerGroups.sort((a, b) => (a.customer || 'zzz').localeCompare(b.customer || 'zzz', 'vi'));
-      break;
-    case 'name-asc':
-      customerGroups.sort((a, b) =>
-        (a.products[0]?.productName || 'zzz').localeCompare(b.products[0]?.productName || 'zzz', 'vi')
-      );
-      break;
-    case 'serial-asc':
-      customerGroups.sort((a, b) =>
-        (a.products[0]?.combinedSerial || 'zzz').localeCompare(b.products[0]?.combinedSerial || 'zzz', 'vi')
-      );
-      break;
-    default:
-      customerGroups.sort((a, b) => b.latestAt - a.latestAt);
-  }
-
+  // Default: newest customer entries always on top
+  customerGroups.sort((a, b) => b.latestAt - a.latestAt);
   return customerGroups;
 }
