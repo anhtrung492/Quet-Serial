@@ -1,5 +1,5 @@
 /**
- * SerialSnap — Google Apps Script Web App
+ * Quét Serial — Google Apps Script Web App
  * Tự động lưu ảnh hàng hóa vào Google Drive (phân thư mục theo Tháng / Mã đơn hàng)
  * và ghi nhật ký Serial + link ảnh vào Google Sheets.
  *
@@ -11,13 +11,13 @@
  *    - Thực thi với tư cách (Execute as): Tôi (Me)
  *    - Ai có quyền truy cập (Who has access): Bất kỳ ai (Anyone)
  * 5. Bấm Triển khai -> Cấp quyền Drive & Sheets -> Sao chép URL kết thúc bằng /exec
- * 6. Dán URL vào mục Cài đặt -> Đồng bộ Google Drive trong SerialSnap.
+ * 6. Dán URL vào mục Cài đặt -> Đồng bộ Google Drive trong Quét Serial.
  */
 
 function doGet() {
   return jsonResponse({
     ok: true,
-    service: 'SerialSnap Drive Sync',
+    service: 'Quet Serial Drive Sync',
     message: 'Web App đang hoạt động bình thường',
     time: new Date().toISOString(),
   });
@@ -30,7 +30,7 @@ function doPost(e) {
     var action = payload.action || 'upload';
 
     if (action === 'ping') {
-      var rootName = sanitizeName(payload.rootFolderName || 'SerialSnap_XuatKho');
+      var rootName = sanitizeName(payload.rootFolderName || 'QuetSerial_XuatKho');
       var root = getOrCreateFolder(DriveApp.getRootFolder(), rootName);
       return jsonResponse({
         ok: true,
@@ -43,7 +43,7 @@ function doPost(e) {
     if (action === 'upload') {
       var item = payload.item || {};
       var photos = Array.isArray(payload.photos) ? payload.photos : [];
-      var rootFolderName = sanitizeName(payload.rootFolderName || 'SerialSnap_XuatKho');
+      var rootFolderName = sanitizeName(payload.rootFolderName || 'QuetSerial_XuatKho');
       var groupByOrder = payload.groupByOrder !== false;
 
       var rootFolder = getOrCreateFolder(DriveApp.getRootFolder(), rootFolderName);
@@ -97,7 +97,7 @@ function getOrCreateFolder(parent, name) {
 }
 
 function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
-  var sheetName = 'Nhat_Ky_Xuat_Kho_SerialSnap';
+  var sheetName = 'Nhat_Ky_Xuat_Kho_QuetSerial';
   var files = rootFolder.getFilesByName(sheetName);
   var ss;
 
@@ -120,14 +120,13 @@ function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
       'Khách hàng',
       'Số Serial',
       'Tên hàng hóa',
-      'Model',
       'Ghi chú',
       'Cách nhập',
       'Số ảnh',
       'Thư mục Drive',
       'Link ảnh',
     ]);
-    sheet0.getRange(1, 1, 1, 11).setFontWeight('bold');
+    sheet0.getRange(1, 1, 1, 10).setFontWeight('bold');
     sheet0.setFrozenRows(1);
   }
 
@@ -150,7 +149,6 @@ function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
     item.customer || '',
     serialVal,
     item.productName || '',
-    item.model || '',
     item.notes || '',
     item.scanMethod || '',
     fileUrls.length,

@@ -1,4 +1,4 @@
-# SerialSnap — Ứng dụng Quét & Lưu Serial Hàng Hóa (PWA)
+# Quét Serial — Ứng dụng Quét & Lưu Serial Hàng Hóa (PWA)
 
 Ứng dụng web di động (PWA) hoàn toàn miễn phí, không cần server, chạy trực tiếp trên **GitHub Pages** để quét mã vạch, chụp ảnh tự nhận diện số Serial và lưu trữ hình ảnh hàng hóa ngay trên điện thoại.
 
@@ -8,17 +8,19 @@
 - **Chế độ Quét & Chụp Liên Tục (Continuous Mode):**
   - **Quét mã liên tục:** Camera luôn mở — vừa đưa mã vạch vào là tự bíp, tự chụp ảnh tem, tự lưu ngay và chống trùng mã trong cùng đơn; bấm **`+ Chụp ảnh hàng`** ngay trên camera để gắn thêm ảnh thùng/hàng hóa mà không cần tắt camera.
   - **Chụp OCR liên tục:** Giữ camera mở để chụp nhiều ảnh hàng hóa (`Chụp hàng`) và tem Serial liên tiếp, hỗ trợ tùy chọn **Tự lưu** ngay khi OCR nhận diện xong.
-- **Đóng dấu bằng chứng xuất kho (Watermark):** Tùy chọn tự in *Mã đơn hàng | Số Serial | Ngày giờ* lên góc dưới mỗi tấm ảnh.
+- **Đóng dấu bằng chứng xuất kho (Watermark):** Tùy chọn tự in *Tên khách hàng | Ngày* lên góc dưới mỗi tấm ảnh.
+- **Chia sẻ nhanh từ Danh sách:** Nút chia sẻ ngay trên từng mặt hàng, nhiều mục đã chọn hoặc cả danh sách để gửi ảnh & số Serial sang Zalo, Messenger, Telegram hoặc ứng dụng khác.
+- **Tự động thêm dấu `;` cho Serial:** Khi nhập tay nhấn Enter hoặc khi quét mã vạch/OCR đều tự động thêm dấu `;` để dễ nhập nhiều Serial và sao chép sang phần mềm bán hàng/Excel.
 - **Lưu ảnh & đồng bộ lên Cloud tự động (không cần server):**
-  - **Google Drive + Google Sheets** (qua Google Apps Script miễn phí, dùng vĩnh viễn): Tự động tạo thư mục `SerialSnap_XuatKho / YYYY-MM / MaDonHang /` chứa ảnh và ghi nhật ký Serial + link ảnh vào Google Sheets.
+  - **Google Drive + Google Sheets** (qua Google Apps Script miễn phí, dùng vĩnh viễn): Tự động tạo thư mục `QuetSerial_XuatKho / YYYY-MM / MaDonHang /` chứa ảnh và ghi nhật ký Serial + link ảnh vào Google Sheets.
   - **Telegram Bot:** Tự động gửi album ảnh tem + ảnh hàng hóa kèm thông tin đơn hàng vào nhóm kho Telegram (có nút **Tự tìm Chat ID** không cần dò thủ công).
   - Tự động lưu cục bộ trước (IndexedDB) và tự đồng bộ lại khi điện thoại có mạng trở lại.
 - **3 cách lấy số Serial linh hoạt:**
-  1. **Quét Mã vạch / QR Code trực tiếp** (Code128, Code39, EAN-13, UPC, QR, DataMatrix...) kèm tùy chọn **tự động chụp ảnh tem** ngay khi quét xong.
+  1. **Quét Mã vạch / QR Code siêu nhanh** (Native `BarcodeDetector` + ZXing-C++ WebAssembly, hỗ trợ phóng to 1x/1.5x/2x & lấy nét tự động liên tục cho Code128, Code39, EAN-13, UPC, QR, DataMatrix...) kèm tùy chọn **tự động chụp ảnh tem** ngay khi quét xong.
   2. **Chụp ảnh tự nhận diện chữ (OCR):**
      - **OCR Tại Máy (Tesseract.js):** Miễn phí 100%, không cần API Key, hoạt động cả khi offline sau lần tải đầu tiên, tự lọc gợi ý mã Serial (`S/N`, `IMEI`, `P/N`, mã chữ+số).
-     - **AI Gemini Vision (tùy chọn):** Siêu chính xác ngay cả khi tem mờ, bóng sáng hoặc có nhiều dòng chữ; tự động tách đúng số Serial, tên sản phẩm và model.
-  3. **Nhập tay thủ công** kèm gợi ý tự động điền tên hàng & model đã từng nhập.
+     - **AI Gemini Vision (tùy chọn):** Siêu chính xác ngay cả khi tem mờ, bóng sáng hoặc có nhiều dòng chữ; tự động tách đúng số Serial và tên sản phẩm.
+  3. **Nhập tay thủ công** (nhấn Enter tự thêm dấu `;`) kèm gợi ý tự động điền tên hàng đã từng nhập.
 - **Lưu nhiều ảnh cho mỗi sản phẩm:** Phân loại rõ **Ảnh Tem Serial** và **Ảnh Hàng Hóa** (hỗ trợ chụp trực tiếp bằng camera gốc của điện thoại để lấy nét cận cảnh rõ nhất, hoặc chọn nhiều ảnh từ thư viện).
 - **Cảnh báo trùng Serial tự động:** Thông báo ngay khi số Serial đã tồn tại trong danh sách.
 - **Lưu trữ bền vững trên điện thoại (IndexedDB):** Ảnh được nén thông minh (~150–250KB/ảnh) giúp lưu được hàng nghìn mặt hàng mà không nặng máy.
@@ -60,7 +62,7 @@
 ### Bước 5 (Tùy chọn): Bật AI Gemini OCR siêu chính xác (Miễn phí)
 Nếu bạn thường chụp tem chữ nhỏ, in mờ hoặc có nhiều mã khác nhau trên cùng 1 tem:
 1. Vào [Google AI Studio (aistudio.google.com/apikey)](https://aistudio.google.com/apikey) bằng tài khoản Gmail -> bấm **Create API key**.
-2. Mở ứng dụng SerialSnap trên điện thoại -> vào tab **Cài đặt** -> dán API Key vào mục **AI Gemini Vision OCR** -> bấm **Lưu Key** và **Kiểm tra**.
+2. Mở ứng dụng Quét Serial trên điện thoại -> vào tab **Cài đặt** -> dán API Key vào mục **AI Gemini Vision OCR** -> bấm **Lưu Key** và **Kiểm tra**.
 3. API Key chỉ được lưu trực tiếp trên trình duyệt điện thoại của bạn (`localStorage`), hoàn toàn không nằm trong mã nguồn GitHub.
 
 ---
@@ -79,7 +81,7 @@ Nếu bạn thường chụp tem chữ nhỏ, in mờ hoặc có nhiều mã kh�
     ├── app.js          # Bộ điều khiển chính (phiên đơn hàng, quét liên tục, hàng đợi sync)
     ├── cloud-sync.js   # Đồng bộ Google Drive (Apps Script) & Telegram Bot API
     ├── db.js           # Cơ sở dữ liệu cục bộ IndexedDB (items + photos)
-    ├── scanner.js      # Camera trực tiếp & quét mã vạch/QR (html5-qrcode)
+    ├── scanner.js      # Camera trực tiếp & quét mã vạch/QR siêu nhanh (BarcodeDetector + ZXing-WASM)
     ├── ocr.js          # Nhận diện chữ tại máy (Tesseract.js) & lọc số Serial
     ├── gemini.js       # Nhận diện tem bằng AI Gemini Vision API
     ├── image-utils.js  # Nén ảnh, watermark xuất kho, tạo thumbnail & tăng nét OCR

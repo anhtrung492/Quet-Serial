@@ -1,5 +1,5 @@
 /**
- * IndexedDB storage layer for SerialSnap.
+ * IndexedDB storage layer for Quét Serial.
  * Stores items metadata and binary image Blobs separately for fast list rendering
  * and high-capacity local storage on mobile phones.
  */
@@ -22,7 +22,15 @@ export function normalizeSerial(serial) {
   return String(serial || '')
     .trim()
     .toUpperCase()
-    .replace(/\s+/g, '');
+    .replace(/\s+/g, '')
+    .replace(/;+$/g, '');
+}
+
+export function extractSerialTokens(serial) {
+  return String(serial || '')
+    .split(';')
+    .map((s) => normalizeSerial(s))
+    .filter(Boolean);
 }
 
 export function openDB() {
@@ -116,7 +124,6 @@ export async function saveItemWithPhotos(itemData, photosDraft = []) {
     orderCode: String(itemData.orderCode || '').trim(),
     customer: String(itemData.customer || '').trim(),
     productName: String(itemData.productName || '').trim(),
-    model: String(itemData.model || '').trim(),
     notes: String(itemData.notes || '').trim(),
     scanMethod: itemData.scanMethod || 'manual',
     photoCount: normalizedPhotos.length,
@@ -183,13 +190,15 @@ export async function getAllPhotos() {
 }
 
 export async function findItemsBySerial(serial, excludeId = null) {
-  const norm = normalizeSerial(serial);
-  if (!norm) return [];
-  const db = await openDB();
-  const tx = db.transaction(STORE_ITEMS, 'readonly');
-  const idx = tx.objectStore(STORE_ITEMS).index('serialNormalized');
-  const matches = await reqToPromise(idx.getAll(norm));
-  return excludeId ? matches.filter((m) => m.id !== excludeId) : matches;
+  const tokens = extractSerialTokens(serial);
+  if (!tokens.length) return [];
+  const tokenSet = new Set(tokens);
+  const items = await getAllItems();
+  return items.filter((item) => {
+    if (excludeId && item.id === excludeId) return false;
+    const itemTokens = extractSerialTokens(item.serial);
+    return itemTokens.some((t) => tokenSet.has(t));
+  });
 }
 
 export async function deleteItems(itemIds) {

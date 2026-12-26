@@ -1,5 +1,5 @@
 /**
- * SerialSnap — Main Application Controller
+ * Quét Serial — Main Application Controller
  * Warehouse Dispatch Edition: Order Tracking, Continuous Scan & Capture,
  * Local IndexedDB + Google Drive & Telegram Cloud Sync.
  */
@@ -16,6 +16,7 @@ import {
   appendPhotoToItem,
   clearAllData,
   deleteItems,
+  extractSerialTokens,
   findItemsBySerial,
   getAllItems,
   getItemById,
@@ -36,11 +37,12 @@ import {
 import { runGeminiOcr, testGeminiConnection } from './gemini.js';
 import { captureVideoFrame, processPhotoBlob } from './image-utils.js';
 import { runLocalOcr } from './ocr.js';
-import { BarcodeScannerController, OcrCameraController } from './scanner.js';
+import { BarcodeScannerController, OcrCameraController, preloadBarcodeEngine } from './scanner.js';
 import {
   copyText,
   escapeHtml,
   formatBytes,
+  formatDate,
   formatDateTime,
   methodLabel,
   playOrderCompleteFeedback,
@@ -64,7 +66,7 @@ const DEFAULT_SETTINGS = {
   continuousOcr: false,
   ocrAutoSave: false,
   autoSnapOnBarcode: true,
-  watermarkEnabled: false,
+  watermarkEnabled: true,
   keepOrderOnSave: true,
   soundEnabled: true,
   autoUppercase: true,
@@ -73,7 +75,7 @@ const DEFAULT_SETTINGS = {
 
   // Google Drive (Apps Script) sync
   driveWebAppUrl: '',
-  driveRootFolder: 'SerialSnap_XuatKho',
+  driveRootFolder: 'QuetSerial_XuatKho',
   driveGroupByOrder: true,
   driveAutoSync: false,
 
@@ -110,6 +112,7 @@ const state = {
 
   // OCR session context
   lastOcrContext: null,
+  lastOcrAutoToken: null,
   ocrBusy: false,
 
   // Background Cloud Sync Queue
@@ -255,7 +258,7 @@ function applySettingsToUI() {
   // Google Drive status
   const hasDrive = isDriveConfigured();
   setValIfUnfocused('input-drive-url', s.driveWebAppUrl || '');
-  setValIfUnfocused('input-drive-folder', s.driveRootFolder || 'SerialSnap_XuatKho');
+  setValIfUnfocused('input-drive-folder', s.driveRootFolder || 'QuetSerial_XuatKho');
   setChecked('pref-drive-group-order', s.driveGroupByOrder);
   setChecked('pref-drive-auto', s.driveAutoSync);
 
@@ -280,12 +283,11 @@ function applySettingsToUI() {
 }
 
 // ==================== WATERMARK HELPER ====================
-function buildWatermarkText(serialOverride = '') {
+function buildWatermarkText(timestamp = Date.now()) {
   if (!state.settings.watermarkEnabled) return '';
-  const order = state.orderCode.trim();
-  const serial = (serialOverride || document.getElementById('input-serial')?.value || '').trim();
-  const time = formatDateTime(Date.now());
-  return [order ? `Đơn: ${order}` : '', serial ? `SN: ${serial}` : '', time].filter(Boolean).join(' | ');
+  const customer = state.customer.trim();
+  const dateStr = formatDate(timestamp);
+  return [customer, dateStr].filter(Boolean).join(' | ');
 }
 
 // ==================== ORDER SESSION ====================
@@ -349,7 +351,7 @@ async function stopAllCameras() {
     await barcodeScanner.stop();
   }
   state.scanTarget = 'serial';
-  updateBarcodeCameraUI(false, false);
+  updateBarcodeCameraUI(false);
 
   if (ocrCamera && ocrCamera.isRunning) {
     ocrCamera.stop();
@@ -357,12 +359,26 @@ async function stopAllCameras() {
   updateOcrCameraUI(false, false);
 }
 
-function updateBarcodeCameraUI(running, torchSupported = false) {
+function updateBarcodeCameraUI(
+  running,
+  { torchSupported = false, zoomSupported = false, zoomLabel = '1x', usingFallback = false } = {}
+) {
   document.getElementById('barcode-idle').classList.toggle('hidden', running);
   document.getElementById('barcode-hud').classList.toggle('hidden', !running);
+  document.getElementById('barcode-video').classList.toggle('hidden', !running || usingFallback);
+  document.getElementById('barcode-guide-overlay').classList.toggle('hidden', !running || usingFallback);
+  document.getElementById('barcode-reader').classList.toggle('hidden', !running || !usingFallback);
+
   const torchBtn = document.getElementById('btn-barcode-torch');
   torchBtn.classList.toggle('hidden', !torchSupported);
   torchBtn.classList.toggle('active', barcodeScanner.torchOn);
+
+  const zoomBtn = document.getElementById('btn-barcode-zoom');
+  if (zoomBtn) {
+    zoomBtn.classList.toggle('hidden', !running || !zoomSupported);
+    zoomBtn.textContent = zoomLabel;
+    zoomBtn.classList.toggle('active', zoomLabel !== '1x');
+  }
 
   const showCont = running && state.settings.continuousScan && state.scanTarget === 'serial';
   document.getElementById('continuous-hud-bar').classList.toggle('hidden', !showCont);
@@ -450,11 +466,10 @@ function updateContinuousHud(text, showActions = false) {
 }
 
 async function handleBarcodeDetected(decodedText) {
-  let value = String(decodedText || '').trim();
+  let value = formatSerialToken(decodedText);
   if (!value) return;
-  if (state.settings.autoUppercase) value = value.toUpperCase();
 
-  // Case 1: Scanning into Order Code field
+  // Case 1: Scanning into Order Code field (no semicolon)
   if (state.scanTarget === 'order') {
     playScanFeedback(state.settings.soundEnabled);
     state.orderCode = value;
@@ -463,21 +478,28 @@ async function handleBarcodeDetected(decodedText) {
     updateOrderSessionUI();
 
     if (state.settings.continuousScan) {
-      updateBarcodeCameraUI(true, barcodeScanner.checkTorchSupported());
+      updateBarcodeCameraUI(true, {
+        torchSupported: barcodeScanner.checkTorchSupported(),
+        zoomSupported: barcodeScanner.zoomSteps.length > 1,
+        zoomLabel: barcodeScanner.getZoomLabel(),
+        usingFallback: barcodeScanner.usingFallback,
+      });
       updateContinuousHud(`Đã nhận đơn ${value} — quét Serial hàng hóa`, false);
       showToast(`Đã nhận Mã đơn: ${value}. Tiếp tục quét Serial!`, 'success');
     } else {
       await barcodeScanner.stop();
-      updateBarcodeCameraUI(false, false);
+      updateBarcodeCameraUI(false);
       showToast(`Đã nhận Mã đơn hàng: ${value}`, 'success');
     }
     return;
   }
 
-  // Case 2: Continuous Scan Mode (Auto-save & keep camera open!)
+  const serialWithSemi = `${value};`;
+
+  // Case 2: Continuous Scan Mode (Auto-save with trailing ";" & keep camera open!)
   if (state.settings.continuousScan) {
-    // Check if duplicate inside current order (or globally if no order set)
-    const existingMatches = await findItemsBySerial(value);
+    // Check if duplicate inside current order (or globally within 1h if no order set)
+    const existingMatches = await findItemsBySerial(serialWithSemi);
     const activeOrderNorm = state.orderCode.trim().toUpperCase();
     const sameOrderDup = activeOrderNorm
       ? existingMatches.find((m) => String(m.orderCode || '').trim().toUpperCase() === activeOrderNorm)
@@ -504,7 +526,7 @@ async function handleBarcodeDetected(decodedText) {
             fullBlob,
             state.settings.imageQuality || 1600,
             0.84,
-            buildWatermarkText(value)
+            buildWatermarkText()
           );
           photosDraft.push({
             type: 'serial',
@@ -524,16 +546,14 @@ async function handleBarcodeDetected(decodedText) {
     const syncStatus = buildInitialSyncStatus();
     const productName =
       document.getElementById('input-product-name').value.trim() || state.defaultProductName.trim();
-    const model = document.getElementById('input-model').value.trim();
     const notes = document.getElementById('input-notes').value.trim();
 
     const saved = await saveItemWithPhotos(
       {
-        serial: value,
+        serial: serialWithSemi,
         orderCode: state.orderCode.trim(),
         customer: state.customer.trim(),
         productName,
-        model,
         notes,
         scanMethod: 'barcode',
         syncStatus,
@@ -542,7 +562,7 @@ async function handleBarcodeDetected(decodedText) {
     );
 
     await loadAllItemsIntoState();
-    state.lastContinuousItem = { id: saved.item.id, serial: value, syncTimer: null };
+    state.lastContinuousItem = { id: saved.item.id, serial: serialWithSemi, syncTimer: null };
     scheduleContinuousSync(saved.item.id);
 
     const orderCount = getOrderItemCount(state.orderCode);
@@ -553,26 +573,26 @@ async function handleBarcodeDetected(decodedText) {
         : `(#${orderCount})`
       : '';
 
-    updateContinuousHud(`✓ Đã lưu ${countText}: ${value}`, true);
+    updateContinuousHud(`✓ Đã lưu ${countText}: ${serialWithSemi}`, true);
     updateOrderSessionUI();
 
     if (target > 0 && state.orderCode.trim() && orderCount === target) {
       playOrderCompleteFeedback(state.settings.soundEnabled);
       showToast(`Đủ số lượng đơn ${state.orderCode.trim()} (${orderCount}/${target})!`, 'success', 4000);
     } else {
-      showToast(`Đã lưu tự động: ${value}`, 'success', 1700);
+      showToast(`Đã lưu tự động: ${serialWithSemi}`, 'success', 1700);
     }
     return;
   }
 
-  // Case 3: Standard Single-Scan Mode
+  // Case 3: Standard Single-Scan Mode (auto-adds ";" and appends cleanly if field already has serials)
   playScanFeedback(state.settings.soundEnabled);
   if (state.settings.autoSnapOnBarcode) {
     const videoEl = barcodeScanner.getVideoElement();
     if (videoEl && videoEl.videoWidth > 0) {
       try {
         const { fullBlob } = await captureVideoFrame(videoEl, null, state.settings.imageQuality);
-        await addBlobToDraftPhotos(fullBlob, 'serial', { replaceAutoSnap: true, serialHint: value });
+        await addBlobToDraftPhotos(fullBlob, 'serial', { replaceAutoSnap: true });
       } catch {
         // Ignore frame capture errors
       }
@@ -580,13 +600,18 @@ async function handleBarcodeDetected(decodedText) {
   }
 
   await barcodeScanner.stop();
-  updateBarcodeCameraUI(false, false);
+  updateBarcodeCameraUI(false);
 
-  setSerialField(value, 'barcode');
+  state.lastOcrAutoToken = null;
+  const res = appendScannedSerial(value, 'barcode');
   if (!document.getElementById('input-product-name').value.trim() && state.defaultProductName.trim()) {
     document.getElementById('input-product-name').value = state.defaultProductName.trim();
   }
-  showToast(`Đã quét mã: ${value}`, 'success');
+  if (res.duplicateInField) {
+    showToast(`Serial ${value} đã có sẵn trong ô nhập!`, 'warning');
+  } else {
+    showToast(`Đã quét mã: ${serialWithSemi}`, 'success');
+  }
 }
 
 async function handleContinuousSnapProduct() {
@@ -604,7 +629,7 @@ async function handleContinuousSnapProduct() {
       fullBlob,
       state.settings.imageQuality || 1600,
       0.84,
-      buildWatermarkText(last.serial)
+      buildWatermarkText()
     );
     const updated = await appendPhotoToItem(last.id, {
       type: 'product',
@@ -646,14 +671,14 @@ async function startBarcodeCamera(target = 'serial') {
   const btn = document.getElementById('btn-start-barcode');
   btn.disabled = true;
   try {
-    const { torchSupported } = await barcodeScanner.start(handleBarcodeDetected);
-    updateBarcodeCameraUI(true, torchSupported);
+    const camInfo = await barcodeScanner.start(handleBarcodeDetected);
+    updateBarcodeCameraUI(true, camInfo);
     if (state.settings.continuousScan && target === 'serial') {
       updateContinuousHud('Sẵn sàng quét liên tục — đưa mã vào khung', false);
     }
   } catch (err) {
     state.scanTarget = 'serial';
-    updateBarcodeCameraUI(false, false);
+    updateBarcodeCameraUI(false);
     showToast(err.message || 'Không thể mở camera quét mã', 'error', 4200);
   } finally {
     btn.disabled = false;
@@ -664,13 +689,18 @@ async function handleBarcodeFromFile(file) {
   if (!file) return;
   try {
     const decoded = await barcodeScanner.scanFile(file);
-    let value = String(decoded || '').trim();
-    if (state.settings.autoUppercase) value = value.toUpperCase();
+    const value = formatSerialToken(decoded);
+    if (!value) throw new Error('Empty barcode');
 
     playScanFeedback(state.settings.soundEnabled);
-    await addBlobToDraftPhotos(file, 'serial', { serialHint: value });
-    setSerialField(value, 'barcode');
-    showToast(`Đã đọc mã từ ảnh: ${value}`, 'success');
+    await addBlobToDraftPhotos(file, 'serial');
+    state.lastOcrAutoToken = null;
+    const res = appendScannedSerial(value, 'barcode');
+    if (res.duplicateInField) {
+      showToast(`Serial ${value} đã có sẵn trong ô nhập!`, 'warning');
+    } else {
+      showToast(`Đã đọc mã từ ảnh: ${value};`, 'success');
+    }
   } catch {
     showToast('Không tìm thấy mã vạch rõ nét trong ảnh. Hãy thử chế độ Chụp OCR!', 'warning', 4200);
   }
@@ -797,23 +827,22 @@ async function executeOcr(imageBlob, engine, { allowAutoSave = false } = {}) {
     } else if (!nameInput.value.trim() && state.defaultProductName.trim()) {
       nameInput.value = state.defaultProductName.trim();
     }
-    const modelInput = document.getElementById('input-model');
-    if (result.model && !modelInput.value.trim()) {
-      modelInput.value = result.model;
-    }
 
     if (result.serial) {
-      let serialVal = result.serial;
-      if (state.settings.autoUppercase) serialVal = serialVal.toUpperCase();
-      setSerialField(serialVal, engine === 'gemini' ? 'ocr-gemini' : 'ocr-local');
-      playScanFeedback(state.settings.soundEnabled);
+      const serialToken = formatSerialToken(result.serial);
+      if (serialToken) {
+        appendScannedSerial(serialToken, engine === 'gemini' ? 'ocr-gemini' : 'ocr-local');
+        state.lastOcrAutoToken = serialToken;
+        playScanFeedback(state.settings.soundEnabled);
 
-      if (allowAutoSave && !state.editingItemId) {
-        await saveCurrentDraftForm();
-      } else {
-        showToast(`Đã nhận diện Serial: ${serialVal}`, 'success');
+        if (allowAutoSave && !state.editingItemId) {
+          await saveCurrentDraftForm();
+        } else {
+          showToast(`Đã nhận diện Serial: ${serialToken};`, 'success');
+        }
       }
     } else {
+      state.lastOcrAutoToken = null;
       showToast('Đã đọc ảnh xong — chưa lọc rõ mã Serial, hãy chọn từ kết quả hoặc thử lại!', 'warning', 4000);
     }
   } catch (err) {
@@ -854,11 +883,14 @@ function renderOcrResult(result, previewBlob) {
       chip.className = `serial-chip${idx === 0 ? ' best' : ''}`;
       chip.innerHTML = `<span class="chip-label">${escapeHtml(cand.label || 'Mã')}</span><span>${escapeHtml(cand.value)}</span>`;
       chip.addEventListener('click', () => {
-        let val = cand.value;
-        if (state.settings.autoUppercase) val = val.toUpperCase();
-        setSerialField(val, isAi ? 'ocr-gemini' : 'ocr-local');
+        const val = formatSerialToken(cand.value);
+        if (!val) return;
+        appendScannedSerial(val, isAi ? 'ocr-gemini' : 'ocr-local', {
+          replaceLastToken: state.lastOcrAutoToken,
+        });
+        state.lastOcrAutoToken = val;
         playScanFeedback(state.settings.soundEnabled);
-        showToast(`Đã chọn: ${val}`, 'success', 1800);
+        showToast(`Đã chọn: ${val};`, 'success', 1800);
       });
       chipsContainer.appendChild(chip);
     });
@@ -961,7 +993,7 @@ async function processSyncQueue() {
         try {
           const res = await syncItemToDrive(item, photos, {
             webAppUrl: state.settings.driveWebAppUrl,
-            rootFolderName: state.settings.driveRootFolder || 'SerialSnap_XuatKho',
+            rootFolderName: state.settings.driveRootFolder || 'QuetSerial_XuatKho',
             groupByOrder: state.settings.driveGroupByOrder !== false,
           });
           patch.drive = 'synced';
@@ -1072,6 +1104,90 @@ async function syncAllUnsyncedItems(forceAllConfigured = false) {
 }
 
 // ==================== DRAFT FORM & PHOTOS ====================
+function autoResizeSerialInput() {
+  const el = document.getElementById('input-serial');
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.max(48, Math.min(el.scrollHeight, 130))}px`;
+}
+
+function formatSerialToken(rawValue) {
+  let token = String(rawValue || '')
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .replace(/^;+|;+$/g, '')
+    .trim();
+  if (!token) return '';
+  if (state.settings.autoUppercase) token = token.toUpperCase();
+  return token;
+}
+
+function splitSerialTokens(rawValue) {
+  return String(rawValue || '')
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function insertSemicolonAtCursor(el) {
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? el.value.length;
+  const before = el.value.slice(0, start).replace(/[ \t]+$/, '');
+  const after = el.value.slice(end);
+
+  if (!before) return;
+
+  let nextBefore = before;
+  if (state.settings.autoUppercase) nextBefore = nextBefore.toUpperCase();
+
+  if (nextBefore.endsWith(';')) {
+    el.value = `${nextBefore}${after}`;
+    el.setSelectionRange(nextBefore.length, nextBefore.length);
+  } else {
+    el.value = `${nextBefore};${after}`;
+    const pos = nextBefore.length + 1;
+    el.setSelectionRange(pos, pos);
+  }
+
+  state.lastOcrAutoToken = null;
+  autoResizeSerialInput();
+  updateClearSerialButton();
+  checkDuplicateSerialLive();
+}
+
+function appendScannedSerial(rawValue, method = null, { replaceLastToken = null } = {}) {
+  const token = formatSerialToken(rawValue);
+  if (!token) return { value: '', duplicateInField: false };
+
+  const input = document.getElementById('input-serial');
+  const existingTokens = splitSerialTokens(input.value);
+
+  if (
+    replaceLastToken &&
+    existingTokens.length > 0 &&
+    existingTokens[existingTokens.length - 1].toUpperCase() === String(replaceLastToken).toUpperCase()
+  ) {
+    existingTokens[existingTokens.length - 1] = token;
+    const nextVal = `${existingTokens.join(';')};`;
+    setSerialField(nextVal, method);
+    return { value: nextVal, duplicateInField: false };
+  }
+
+  const alreadyExists = existingTokens.some((t) => t.toUpperCase() === token.toUpperCase());
+  if (alreadyExists) {
+    if (method) {
+      state.currentScanMethod = method;
+      updateMethodPill();
+    }
+    return { value: input.value, duplicateInField: true };
+  }
+
+  existingTokens.push(token);
+  const nextVal = `${existingTokens.join(';')};`;
+  setSerialField(nextVal, method);
+  return { value: nextVal, duplicateInField: false };
+}
+
 function setSerialField(value, method = null) {
   const input = document.getElementById('input-serial');
   input.value = value;
@@ -1079,6 +1195,7 @@ function setSerialField(value, method = null) {
     state.currentScanMethod = method;
     updateMethodPill();
   }
+  autoResizeSerialInput();
   updateClearSerialButton();
   checkDuplicateSerialLive();
 }
@@ -1129,17 +1246,20 @@ function checkDuplicateSerialLive() {
   }, 160);
 }
 
-async function addBlobToDraftPhotos(fileOrBlob, type = 'product', { replaceAutoSnap = false, serialHint = '' } = {}) {
+async function addBlobToDraftPhotos(fileOrBlob, type = 'product', { replaceAutoSnap = false } = {}) {
+  const watermarkText = buildWatermarkText();
   const processed = await processPhotoBlob(
     fileOrBlob,
     state.settings.imageQuality || 1600,
     0.84,
-    buildWatermarkText(serialHint)
+    watermarkText
   );
   const photoEntry = {
     type,
     blob: processed.blob,
     thumbBlob: processed.thumbBlob,
+    rawBlob: fileOrBlob,
+    appliedWatermark: watermarkText,
     width: processed.width,
     height: processed.height,
     size: processed.size,
@@ -1222,6 +1342,7 @@ function resetForm({ clearOrder = false } = {}) {
   state.draftPhotos = [];
   state.duplicateMatchId = null;
   state.lastOcrContext = null;
+  state.lastOcrAutoToken = null;
 
   document.getElementById('item-form').reset();
   if (!clearOrder && state.settings.keepOrderOnSave && state.defaultProductName.trim()) {
@@ -1244,6 +1365,7 @@ function resetForm({ clearOrder = false } = {}) {
   document.getElementById('ocr-result-card').classList.add('hidden');
   document.getElementById('btn-save-label').textContent = 'Lưu hàng hóa';
 
+  autoResizeSerialInput();
   updateMethodPill();
   updateClearSerialButton();
   renderDraftPhotos();
@@ -1266,6 +1388,25 @@ async function saveCurrentDraftForm() {
   saveBtn.disabled = true;
 
   try {
+    // Refresh watermark on newly captured photos if customer name or watermark toggle changed after capture
+    const currentWatermark = buildWatermarkText();
+    for (const photo of state.draftPhotos) {
+      if (photo.rawBlob && photo.appliedWatermark !== currentWatermark) {
+        const reprocessed = await processPhotoBlob(
+          photo.rawBlob,
+          state.settings.imageQuality || 1600,
+          0.84,
+          currentWatermark
+        );
+        photo.blob = reprocessed.blob;
+        photo.thumbBlob = reprocessed.thumbBlob;
+        photo.width = reprocessed.width;
+        photo.height = reprocessed.height;
+        photo.size = reprocessed.size;
+        photo.appliedWatermark = currentWatermark;
+      }
+    }
+
     const isEditing = Boolean(state.editingItemId);
     const productName =
       document.getElementById('input-product-name').value.trim() || state.defaultProductName.trim();
@@ -1278,7 +1419,6 @@ async function saveCurrentDraftForm() {
       orderCode: state.orderCode.trim(),
       customer: state.customer.trim(),
       productName,
-      model: document.getElementById('input-model').value.trim(),
       notes: document.getElementById('input-notes').value.trim(),
       scanMethod: state.currentScanMethod || 'manual',
     };
@@ -1341,11 +1481,11 @@ async function startEditingItem(itemId) {
 
   document.getElementById('input-serial').value = item.serial || '';
   document.getElementById('input-product-name').value = item.productName || '';
-  document.getElementById('input-model').value = item.model || '';
   document.getElementById('input-notes').value = item.notes || '';
   document.getElementById('edit-mode-banner').classList.remove('hidden');
   document.getElementById('btn-save-label').textContent = 'Cập nhật hàng hóa';
 
+  autoResizeSerialInput();
   updateMethodPill();
   updateClearSerialButton();
   renderDraftPhotos();
@@ -1373,13 +1513,11 @@ function updateNavBadge() {
 
 function updateFormSuggestions() {
   const names = new Set();
-  const models = new Set();
   const orders = new Set();
   const customers = new Set();
 
   for (const item of state.items) {
     if (item.productName) names.add(item.productName);
-    if (item.model) models.add(item.model);
     if (item.orderCode) orders.add(item.orderCode);
     if (item.customer) customers.add(item.customer);
   }
@@ -1394,7 +1532,6 @@ function updateFormSuggestions() {
   };
 
   fillDatalist('product-name-suggestions', names);
-  fillDatalist('model-suggestions', models);
   fillDatalist('order-code-suggestions', orders);
   fillDatalist('customer-suggestions', customers);
 }
@@ -1402,15 +1539,21 @@ function updateFormSuggestions() {
 function getDuplicateSerialSet() {
   const counts = new Map();
   for (const item of state.items) {
-    const key = item.serialNormalized || normalizeSerial(item.serial);
-    if (!key) continue;
-    counts.set(key, (counts.get(key) || 0) + 1);
+    const tokens = new Set(extractSerialTokens(item.serial));
+    for (const key of tokens) {
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
   }
   const dups = new Set();
   for (const [key, count] of counts.entries()) {
     if (count > 1) dups.add(key);
   }
   return dups;
+}
+
+function itemHasDuplicateSerial(item, dupSet) {
+  const tokens = extractSerialTokens(item.serial);
+  return tokens.some((t) => dupSet.has(t));
 }
 
 function getFilteredSortedItems() {
@@ -1432,12 +1575,12 @@ function getFilteredSortedItems() {
         return false;
       }
     }
-    if (state.filter === 'duplicates' && !dupSet.has(item.serialNormalized || normalizeSerial(item.serial))) {
+    if (state.filter === 'duplicates' && !itemHasDuplicateSerial(item, dupSet)) {
       return false;
     }
 
     if (q) {
-      const hay = `${item.orderCode || ''} ${item.customer || ''} ${item.serial || ''} ${item.productName || ''} ${item.model || ''} ${item.notes || ''}`.toLowerCase();
+      const hay = `${item.orderCode || ''} ${item.customer || ''} ${item.serial || ''} ${item.productName || ''} ${item.notes || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1514,7 +1657,7 @@ async function refreshInventoryList() {
   const thumbJobs = [];
 
   for (const item of list) {
-    const isDup = dupSet.has(item.serialNormalized || normalizeSerial(item.serial));
+    const isDup = itemHasDuplicateSerial(item, dupSet);
     const isSelected = state.selectedIds.has(item.id);
 
     const card = document.createElement('div');
@@ -1555,7 +1698,7 @@ async function refreshInventoryList() {
     body.className = 'item-body';
 
     const subtitle =
-      [item.productName, item.model, item.customer].filter(Boolean).join(' • ') || 'Chưa nhập tên hàng';
+      [item.productName, item.customer].filter(Boolean).join(' • ') || 'Chưa nhập tên hàng';
     const isAi = item.scanMethod === 'ocr-gemini';
     const syncBadges = renderItemSyncBadgesHtml(item);
 
@@ -1574,6 +1717,21 @@ async function refreshInventoryList() {
     `;
 
     card.append(thumbWrap, body);
+
+    if (!state.selectMode) {
+      const shareBtn = document.createElement('button');
+      shareBtn.type = 'button';
+      shareBtn.className = 'item-share-btn';
+      shareBtn.title = 'Chia sẻ sang ứng dụng khác';
+      shareBtn.setAttribute('aria-label', `Chia sẻ ${item.serial}`);
+      shareBtn.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`;
+      shareBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        shareItems([item]);
+      });
+      card.appendChild(shareBtn);
+    }
+
     card.addEventListener('click', () => {
       if (state.selectMode) {
         toggleItemSelection(item.id, list);
@@ -1633,8 +1791,109 @@ function updateBatchBar(currentList = []) {
   document.getElementById('batch-count').textContent = `Đã chọn ${count}`;
   const allChecked = currentList.length > 0 && currentList.every((i) => state.selectedIds.has(i.id));
   document.getElementById('checkbox-select-all').checked = allChecked;
+  const batchShareBtn = document.getElementById('btn-batch-share');
+  if (batchShareBtn) batchShareBtn.disabled = count === 0;
   document.getElementById('btn-batch-export').disabled = count === 0;
   document.getElementById('btn-batch-delete').disabled = count === 0;
+}
+
+// ==================== SHARE TO OTHER APPS ====================
+function buildShareText(items) {
+  if (items.length === 1) {
+    const item = items[0];
+    return [
+      item.orderCode ? `Đơn hàng: ${item.orderCode}` : '',
+      item.customer ? `Khách hàng: ${item.customer}` : '',
+      `Serial: ${item.serial}`,
+      item.productName ? `Hàng hóa: ${item.productName}` : '',
+      item.notes ? `Ghi chú: ${item.notes}` : '',
+      `Ngày: ${formatDate(item.createdAt)}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  const uniqueOrders = [...new Set(items.map((i) => i.orderCode).filter(Boolean))];
+  const uniqueCustomers = [...new Set(items.map((i) => i.customer).filter(Boolean))];
+  const headerLines = [`Danh sách Quét Serial (${items.length} mục)`];
+  if (uniqueOrders.length === 1) headerLines.push(`Đơn hàng: ${uniqueOrders[0]}`);
+  if (uniqueCustomers.length === 1) headerLines.push(`Khách hàng: ${uniqueCustomers[0]}`);
+
+  const itemLines = items.map((item, idx) => {
+    const extra = [
+      item.productName,
+      uniqueOrders.length > 1 && item.orderCode ? `Đơn: ${item.orderCode}` : '',
+      uniqueCustomers.length > 1 && item.customer ? `KH: ${item.customer}` : '',
+      item.notes,
+    ]
+      .filter(Boolean)
+      .join(' • ');
+    return `${idx + 1}. ${item.serial}${extra ? ` — ${extra}` : ''}`;
+  });
+
+  return `${headerLines.join('\n')}\n\n${itemLines.join('\n')}`;
+}
+
+async function shareItems(items, preloadedPhotosMap = null) {
+  if (!items || !items.length) {
+    showToast('Chưa có mục nào để chia sẻ!', 'warning');
+    return;
+  }
+
+  const title = items.length === 1 ? `Serial ${items[0].serial}` : `Quét Serial (${items.length} mục)`;
+  const text = buildShareText(items);
+
+  // Gather image files (up to 10 photos to stay compatible with mobile OS share sheets)
+  const files = [];
+  if (navigator.share && navigator.canShare) {
+    try {
+      const photoGroups = await Promise.all(
+        items.map((it) =>
+          preloadedPhotosMap && preloadedPhotosMap[it.id]
+            ? Promise.resolve(preloadedPhotosMap[it.id])
+            : getPhotosByItemId(it.id)
+        )
+      );
+      for (let i = 0; i < items.length && files.length < 10; i++) {
+        const it = items[i];
+        const photos = photoGroups[i] || [];
+        for (let j = 0; j < photos.length && files.length < 10; j++) {
+          const p = photos[j];
+          if (!p?.blob) continue;
+          const fileName = `${sanitizeFilename(it.serial)}_${j + 1}.jpg`;
+          files.push(new File([p.blob], fileName, { type: p.blob.type || 'image/jpeg' }));
+        }
+      }
+    } catch {
+      // Proceed with text-only share if photo read fails
+    }
+  }
+
+  if (navigator.share) {
+    if (files.length > 0 && navigator.canShare && navigator.canShare({ files })) {
+      try {
+        await navigator.share({ title, text, files });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        // Fallback to text-only native share if OS rejects files + text
+      }
+    }
+    try {
+      await navigator.share({ title, text });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+
+  // Graceful fallback on desktop browsers without Web Share API
+  try {
+    await copyText(text);
+    showToast('Đã sao chép thông tin để dán và gửi sang ứng dụng khác!', 'success', 3000);
+  } catch {
+    showToast('Trình duyệt không hỗ trợ chia sẻ trực tiếp.', 'warning');
+  }
 }
 
 // ==================== DETAIL MODAL & LIGHTBOX ====================
@@ -1694,13 +1953,9 @@ async function openDetailModal(itemId) {
       <span>Khách hàng</span>
       <strong>${escapeHtml(item.customer || '—')}</strong>
     </div>
-    <div class="detail-meta-item">
+    <div class="detail-meta-item detail-meta-item-wide">
       <span>Tên hàng hóa</span>
       <strong>${escapeHtml(item.productName || '—')}</strong>
-    </div>
-    <div class="detail-meta-item">
-      <span>Model / Mã SP</span>
-      <strong>${escapeHtml(item.model || '—')}</strong>
     </div>
     <div class="detail-meta-item">
       <span>Thời gian lưu</span>
@@ -1743,9 +1998,6 @@ async function openDetailModal(itemId) {
     tile.addEventListener('click', () => openLightbox(photos, idx, item.serial));
     photoGrid.appendChild(tile);
   });
-
-  const shareBtn = document.getElementById('btn-detail-share');
-  shareBtn.classList.toggle('hidden', !navigator.share);
 
   document.getElementById('detail-modal').classList.remove('hidden');
 }
@@ -1947,7 +2199,16 @@ function bindEvents() {
     flushLastContinuousSync();
     await barcodeScanner.stop();
     state.scanTarget = 'serial';
-    updateBarcodeCameraUI(false, false);
+    updateBarcodeCameraUI(false);
+  });
+  document.getElementById('btn-barcode-zoom').addEventListener('click', async () => {
+    const { label } = await barcodeScanner.cycleZoom();
+    const zoomBtn = document.getElementById('btn-barcode-zoom');
+    zoomBtn.textContent = label;
+    zoomBtn.classList.toggle('active', label !== '1x');
+  });
+  document.getElementById('barcode-video').addEventListener('click', () => {
+    barcodeScanner.refocus();
   });
   document.getElementById('btn-barcode-torch').addEventListener('click', async () => {
     const on = await barcodeScanner.toggleTorch();
@@ -1955,8 +2216,8 @@ function bindEvents() {
   });
   document.getElementById('btn-barcode-switch').addEventListener('click', async () => {
     try {
-      const { torchSupported } = await barcodeScanner.switchCamera(handleBarcodeDetected);
-      updateBarcodeCameraUI(true, torchSupported);
+      const camInfo = await barcodeScanner.switchCamera(handleBarcodeDetected);
+      updateBarcodeCameraUI(true, camInfo);
     } catch (err) {
       showToast(err.message || 'Không thể đổi camera', 'error');
     }
@@ -2063,19 +2324,45 @@ function bindEvents() {
     const file = new File([state.lastOcrContext.fullBlob], 'capture.jpg', { type: 'image/jpeg' });
     try {
       const decoded = await barcodeScanner.scanFile(file);
-      let val = String(decoded || '').trim();
-      if (state.settings.autoUppercase) val = val.toUpperCase();
-      setSerialField(val, 'barcode');
+      const val = formatSerialToken(decoded);
+      if (!val) throw new Error('Empty');
+      state.lastOcrAutoToken = null;
+      appendScannedSerial(val, 'barcode');
       playScanFeedback(state.settings.soundEnabled);
-      showToast(`Đã đọc mã vạch từ ảnh: ${val}`, 'success');
+      showToast(`Đã đọc mã vạch từ ảnh: ${val};`, 'success');
     } catch {
       showToast('Không phát hiện mã vạch trên ảnh này.', 'warning');
     }
   });
 
-  // Item form inputs
+  // Item form inputs (Enter adds ";" for manual entry, also handles mobile IME newlines)
   const serialInput = document.getElementById('input-serial');
+  serialInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.keyCode === 13) {
+      e.preventDefault();
+      insertSemicolonAtCursor(serialInput);
+    }
+  });
   serialInput.addEventListener('input', () => {
+    if (/[\r\n]/.test(serialInput.value)) {
+      const pos = serialInput.selectionStart ?? serialInput.value.length;
+      const before = serialInput.value
+        .slice(0, pos)
+        .replace(/[ \t]*[\r\n]+/g, ';')
+        .replace(/;{2,}/g, ';')
+        .replace(/^;+/, '');
+      const after = serialInput.value
+        .slice(pos)
+        .replace(/[ \t]*[\r\n]+/g, ';')
+        .replace(/;{2,}/g, ';');
+      let combined = `${before}${after}`.replace(/;{2,}/g, ';');
+      if (state.settings.autoUppercase) combined = combined.toUpperCase();
+      serialInput.value = combined;
+      const nextPos = Math.min(before.length, combined.length);
+      serialInput.setSelectionRange(nextPos, nextPos);
+    }
+    state.lastOcrAutoToken = null;
+    autoResizeSerialInput();
     updateClearSerialButton();
     checkDuplicateSerialLive();
   });
@@ -2086,6 +2373,7 @@ function bindEvents() {
   });
 
   document.getElementById('btn-clear-serial').addEventListener('click', () => {
+    state.lastOcrAutoToken = null;
     setSerialField('', 'manual');
     serialInput.focus();
   });
@@ -2094,8 +2382,12 @@ function bindEvents() {
     try {
       const text = await navigator.clipboard.readText();
       if (text) {
-        let cleaned = text.trim();
+        let cleaned = text
+          .trim()
+          .replace(/[ \t]*[\r\n]+/g, ';')
+          .replace(/;{2,}/g, ';');
         if (state.settings.autoUppercase) cleaned = cleaned.toUpperCase();
+        state.lastOcrAutoToken = null;
         setSerialField(cleaned, 'manual');
         showToast('Đã dán số Serial', 'success', 1600);
       }
@@ -2213,6 +2505,12 @@ function bindEvents() {
     refreshInventoryList();
   });
 
+  document.getElementById('btn-batch-share').addEventListener('click', () => {
+    if (!state.selectedIds.size) return;
+    const selectedItems = state.items.filter((i) => state.selectedIds.has(i.id));
+    shareItems(selectedItems);
+  });
+
   document.getElementById('btn-batch-export').addEventListener('click', () => {
     if (!state.selectedIds.size) return;
     openExportModal(state.selectedIds);
@@ -2234,6 +2532,10 @@ function bindEvents() {
   });
 
   document.getElementById('btn-list-sync-pending').addEventListener('click', () => syncAllUnsyncedItems(false));
+  document.getElementById('btn-list-quick-share').addEventListener('click', () => {
+    const { list } = getFilteredSortedItems();
+    shareItems(list);
+  });
   document.getElementById('btn-list-quick-export').addEventListener('click', () => {
     const { list } = getFilteredSortedItems();
     const isFiltered = Boolean(state.searchQuery.trim() || state.filter !== 'all');
@@ -2292,36 +2594,10 @@ function bindEvents() {
     showToast(`Đã xóa ${serial}`, 'success');
   });
   document.getElementById('btn-detail-share').addEventListener('click', async () => {
-    if (!state.detailItemId || !navigator.share) return;
+    if (!state.detailItemId) return;
     const item = await getItemById(state.detailItemId);
     if (!item) return;
-    const text = [
-      item.orderCode ? `Đơn hàng: ${item.orderCode}` : '',
-      `Serial: ${item.serial}`,
-      item.productName ? `Hàng hóa: ${item.productName}` : '',
-      item.model ? `Model: ${item.model}` : '',
-      item.customer ? `Khách hàng: ${item.customer}` : '',
-      item.notes ? `Ghi chú: ${item.notes}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const shareData = { title: `Serial ${item.serial}`, text };
-    try {
-      if (state.detailPhotos.length && navigator.canShare) {
-        const files = state.detailPhotos.map(
-          (p, i) => new File([p.blob], `${sanitizeFilename(item.serial)}_${i + 1}.jpg`, { type: 'image/jpeg' })
-        );
-        if (navigator.canShare({ files })) {
-          shareData.files = files;
-        }
-      }
-      await navigator.share(shareData);
-    } catch (err) {
-      if (err?.name !== 'AbortError') {
-        showToast('Không thể chia sẻ trực tiếp trên trình duyệt này', 'warning');
-      }
-    }
+    await shareItems([item], { [item.id]: state.detailPhotos });
   });
 
   // ==================== LIGHTBOX EVENTS ====================
@@ -2356,7 +2632,7 @@ function bindEvents() {
   // ==================== SETTINGS: GOOGLE DRIVE ====================
   document.getElementById('btn-save-drive').addEventListener('click', () => {
     const url = document.getElementById('input-drive-url').value.trim();
-    const folder = document.getElementById('input-drive-folder').value.trim() || 'SerialSnap_XuatKho';
+    const folder = document.getElementById('input-drive-folder').value.trim() || 'QuetSerial_XuatKho';
     if (!url) {
       showToast('Vui lòng dán URL Google Apps Script Web App trước khi lưu', 'warning');
       return;
@@ -2379,7 +2655,7 @@ function bindEvents() {
 
   document.getElementById('btn-test-drive').addEventListener('click', async () => {
     const url = document.getElementById('input-drive-url').value.trim();
-    const folder = document.getElementById('input-drive-folder').value.trim() || 'SerialSnap_XuatKho';
+    const folder = document.getElementById('input-drive-folder').value.trim() || 'QuetSerial_XuatKho';
     const btn = document.getElementById('btn-test-drive');
     btn.disabled = true;
     btn.textContent = 'Đang kiểm tra...';
@@ -2655,7 +2931,7 @@ function setupPwa() {
   window.addEventListener('appinstalled', () => {
     state.deferredInstallPrompt = null;
     document.getElementById('btn-install-pwa').classList.add('hidden');
-    showToast('Đã cài đặt SerialSnap lên màn hình chính!', 'success');
+    showToast('Đã cài đặt Quét Serial lên màn hình chính!', 'success');
   });
 
   if ('serviceWorker' in navigator && window.isSecureContext) {
@@ -2677,6 +2953,9 @@ async function init() {
   applySettingsToUI();
   bindEvents();
   setupPwa();
+
+  // Pre-warm native/WASM barcode engine in background for instant scanning
+  preloadBarcodeEngine();
 
   try {
     await loadAllItemsIntoState();

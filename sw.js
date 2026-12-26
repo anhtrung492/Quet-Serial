@@ -1,4 +1,4 @@
-const CACHE_NAME = 'serialsnap-v1.1.0';
+const CACHE_NAME = 'quet-serial-v1.2.0';
 
 const APP_SHELL = [
   './',
@@ -71,9 +71,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Pinned CDN libraries & fonts: Cache-first with background update
+  // Pinned CDN libraries, WASM binaries & fonts: Cache-first with background update
   if (
     url.hostname === 'cdn.jsdelivr.net' ||
+    url.hostname === 'fastly.jsdelivr.net' ||
     url.hostname === 'fonts.googleapis.com' ||
     url.hostname === 'fonts.gstatic.com'
   ) {

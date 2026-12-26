@@ -37,7 +37,6 @@ function buildRowsData(itemsWithPhotos) {
       customer: item.customer || '',
       serial: item.serial || '',
       productName: item.productName || '',
-      model: item.model || '',
       notes: item.notes || '',
       scanMethod: methodLabel(item.scanMethod),
       photoCount: photos.length,
@@ -71,7 +70,6 @@ function buildExcelBuffer(rowsData) {
     'Khách hàng',
     'Số Serial',
     'Tên hàng hóa',
-    'Model / Mã SP',
     'Ghi chú',
     'Cách nhập',
     'Số ảnh',
@@ -88,7 +86,6 @@ function buildExcelBuffer(rowsData) {
       r.customer,
       r.serial,
       r.productName,
-      r.model,
       r.notes,
       r.scanMethod,
       r.photoCount,
@@ -100,9 +97,9 @@ function buildExcelBuffer(rowsData) {
 
   const ws = window.XLSX.utils.aoa_to_sheet(aoa);
 
-  // Force OrderCode (col 1), Serial (col 3), and Model (col 5) to Text so leading zeros stay intact
+  // Force OrderCode (col 1) and Serial (col 3) to Text so leading zeros stay intact
   for (let row = 1; row <= rowsData.length; row++) {
-    for (const colIdx of [1, 3, 5]) {
+    for (const colIdx of [1, 3]) {
       const addr = window.XLSX.utils.encode_cell({ r: row, c: colIdx });
       if (ws[addr]) {
         ws[addr].t = 's';
@@ -117,7 +114,6 @@ function buildExcelBuffer(rowsData) {
     { wch: 20 },
     { wch: 24 },
     { wch: 24 },
-    { wch: 16 },
     { wch: 26 },
     { wch: 14 },
     { wch: 8 },
@@ -146,7 +142,6 @@ function buildCsvString(rowsData) {
     'Khách hàng',
     'Số Serial',
     'Tên hàng hóa',
-    'Model / Mã SP',
     'Ghi chú',
     'Cách nhập',
     'Số ảnh',
@@ -164,7 +159,6 @@ function buildCsvString(rowsData) {
         r.customer,
         r.serial,
         r.productName,
-        r.model,
         r.notes,
         r.scanMethod,
         r.photoCount,
@@ -202,7 +196,6 @@ function buildHtmlReport(itemsWithPhotos) {
         <td class="mono"><strong>${escapeHtml(item.orderCode || '—')}</strong><br><span class="muted">${escapeHtml(item.customer || '')}</span></td>
         <td class="mono"><strong>${escapeHtml(item.serial)}</strong></td>
         <td>${escapeHtml(item.productName || '—')}</td>
-        <td class="mono">${escapeHtml(item.model || '—')}</td>
         <td>${escapeHtml(item.notes || '—')}</td>
         <td>${escapeHtml(formatDateTime(item.createdAt))}</td>
         <td><div class="thumbs">${photosHtml}</div></td>
@@ -233,7 +226,7 @@ function buildHtmlReport(itemsWithPhotos) {
 </head>
 <body>
   <h1>Báo cáo Xuất Kho — Danh sách Serial &amp; Hình ảnh Hàng hóa</h1>
-  <div class="sub">Xuất từ SerialSnap • Thời gian: ${escapeHtml(generatedAt)} • Tổng cộng: ${itemsWithPhotos.length} mặt hàng</div>
+  <div class="sub">Xuất từ Quét Serial • Thời gian: ${escapeHtml(generatedAt)} • Tổng cộng: ${itemsWithPhotos.length} mặt hàng</div>
   <table>
     <thead>
       <tr>
@@ -241,7 +234,6 @@ function buildHtmlReport(itemsWithPhotos) {
         <th>Đơn hàng / Khách</th>
         <th>Số Serial</th>
         <th>Tên hàng hóa</th>
-        <th>Model</th>
         <th>Ghi chú</th>
         <th>Thời gian</th>
         <th>Hình ảnh</th>
@@ -261,7 +253,7 @@ export async function exportToExcel(items) {
   const blob = new Blob([buf], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  triggerDownload(blob, `SerialSnap_${formatDateForFile()}.xlsx`);
+  triggerDownload(blob, `QuetSerial_${formatDateForFile()}.xlsx`);
 }
 
 export async function exportToCsv(items) {
@@ -270,7 +262,7 @@ export async function exportToCsv(items) {
   const rowsData = buildRowsData(hydrated);
   const csv = buildCsvString(rowsData);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  triggerDownload(blob, `SerialSnap_${formatDateForFile()}.csv`);
+  triggerDownload(blob, `QuetSerial_${formatDateForFile()}.csv`);
 }
 
 export async function exportToZip(items, onProgress) {
@@ -335,7 +327,7 @@ export async function exportToZip(items, onProgress) {
   );
 
   report('Hoàn tất!', 100);
-  triggerDownload(zipBlob, `SerialSnap_Full_${formatDateForFile()}.zip`);
+  triggerDownload(zipBlob, `QuetSerial_Full_${formatDateForFile()}.zip`);
 }
 
 /**
@@ -375,7 +367,7 @@ export async function exportJsonBackup(items, onProgress) {
   }
 
   const backupObj = {
-    app: 'SerialSnap',
+    app: 'QuetSerial',
     version: 1,
     exportedAt: new Date().toISOString(),
     records: serialized,
@@ -383,11 +375,11 @@ export async function exportJsonBackup(items, onProgress) {
 
   const blob = new Blob([JSON.stringify(backupObj)], { type: 'application/json' });
   report('Hoàn tất!', 100);
-  triggerDownload(blob, `SerialSnap_Backup_${formatDateForFile()}.json`);
+  triggerDownload(blob, `QuetSerial_Backup_${formatDateForFile()}.json`);
 }
 
 /**
- * Imports items and photos from a SerialSnap JSON backup file.
+ * Imports items and photos from a Quét Serial (or legacy SerialSnap) JSON backup file.
  */
 export async function importJsonBackup(file) {
   const text = await file.text();
@@ -398,8 +390,12 @@ export async function importJsonBackup(file) {
     throw new Error('File sao lưu JSON không hợp lệ.');
   }
 
-  if (!parsed || parsed.app !== 'SerialSnap' || !Array.isArray(parsed.records)) {
-    throw new Error('File không đúng định dạng sao lưu của SerialSnap.');
+  if (
+    !parsed ||
+    (parsed.app !== 'QuetSerial' && parsed.app !== 'SerialSnap') ||
+    !Array.isArray(parsed.records)
+  ) {
+    throw new Error('File không đúng định dạng sao lưu của Quét Serial.');
   }
 
   let importedCount = 0;

@@ -1,5 +1,5 @@
 /* ============================================================
-   SerialSnap — Mobile-First PWA Stylesheet
+   Quét Serial — Mobile-First PWA Stylesheet
    ============================================================ */
 
 :root {
@@ -363,6 +363,121 @@ button:disabled {
 
 .camera-stage-ocr {
   min-height: 270px;
+}
+
+.barcode-video {
+  width: 100%;
+  height: 275px;
+  object-fit: cover;
+  display: block;
+  background: #000;
+  cursor: pointer;
+}
+
+/* Fast Barcode Reticle Overlay */
+.barcode-guide-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.barcode-guide-mask-top {
+  flex: 1;
+  background: rgba(15, 23, 42, 0.42);
+}
+
+.barcode-guide-middle {
+  display: flex;
+  height: 112px;
+}
+
+.barcode-guide-mask-side {
+  width: 6%;
+  background: rgba(15, 23, 42, 0.42);
+}
+
+.barcode-guide-mask-bottom {
+  flex: 1.25;
+  background: rgba(15, 23, 42, 0.42);
+}
+
+.barcode-guide-box {
+  flex: 1;
+  position: relative;
+  border: 1.5px solid rgba(255, 255, 255, 0.32);
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.barcode-guide-box.detected {
+  border-color: #22C55E;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.42), inset 0 0 18px rgba(34, 197, 94, 0.2);
+}
+
+.barcode-guide-box .corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: #38BDF8;
+  border-style: solid;
+  border-width: 0;
+  transition: border-color 0.15s;
+}
+
+.barcode-guide-box.detected .corner {
+  border-color: #22C55E;
+}
+
+.barcode-guide-box .tl { top: -2px; left: -2px; border-top-width: 3.5px; border-left-width: 3.5px; border-top-left-radius: 10px; }
+.barcode-guide-box .tr { top: -2px; right: -2px; border-top-width: 3.5px; border-right-width: 3.5px; border-top-right-radius: 10px; }
+.barcode-guide-box .bl { bottom: -2px; left: -2px; border-bottom-width: 3.5px; border-left-width: 3.5px; border-bottom-left-radius: 10px; }
+.barcode-guide-box .br { bottom: -2px; right: -2px; border-bottom-width: 3.5px; border-right-width: 3.5px; border-bottom-right-radius: 10px; }
+
+.barcode-laser {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #38BDF8 20%, #E0F2FE 50%, #38BDF8 80%, transparent);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+  animation: laserScan 1.8s ease-in-out infinite;
+}
+
+.barcode-guide-box.detected .barcode-laser {
+  background: #22C55E;
+  box-shadow: 0 0 12px rgba(34, 197, 94, 0.9);
+}
+
+@keyframes laserScan {
+  0%, 100% { transform: translateY(-34px); opacity: 0.7; }
+  50% { transform: translateY(34px); opacity: 1; }
+}
+
+.barcode-guide-hint {
+  position: absolute;
+  bottom: -24px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #E0F2FE;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+}
+
+.hud-btn-text {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  width: auto;
+  min-width: 38px;
+  padding: 0 9px;
+  border-radius: 999px;
 }
 
 .barcode-reader-host {
@@ -1064,12 +1179,26 @@ button:disabled {
 }
 
 .input-serial {
-  height: 48px;
+  height: auto;
+  min-height: 48px;
+  max-height: 130px;
+  padding: 11px 82px 11px 12px;
   font-family: var(--font-mono);
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 700;
-  letter-spacing: 0.03em;
-  padding-right: 78px;
+  letter-spacing: 0.02em;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: auto;
+  word-break: break-all;
+}
+
+.input-with-actions-top {
+  align-items: flex-start;
+}
+
+.input-with-actions-top .input-inline-btn {
+  top: 7px;
 }
 
 .mono-input {
@@ -1317,6 +1446,12 @@ button:disabled {
   background: var(--primary-soft);
   border-color: var(--primary-border);
   color: var(--primary);
+}
+
+.btn-xs-success {
+  background: var(--success-soft);
+  border-color: color-mix(in srgb, var(--success) 38%, transparent);
+  color: var(--success);
 }
 
 .btn-xs-danger {
@@ -2597,6 +2732,36 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.detail-meta-item-wide {
+  grid-column: 1 / -1;
+}
+
+.item-share-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  transition: transform 0.1s, background 0.15s;
+}
+
+.item-share-btn:active {
+  transform: scale(0.92);
+  background: var(--primary);
+  color: #FFFFFF;
+}
+
+.btn-link-share {
+  color: var(--success);
+  font-weight: 700;
+  font-size: 13px;
 }
 
 .btn-link-accent {

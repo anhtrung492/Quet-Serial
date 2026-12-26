@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#2563EB" id="meta-theme-color">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="SerialSnap">
+  <meta name="apple-mobile-web-app-title" content="Quét Serial">
   <meta name="description" content="Ứng dụng quét mã vạch, chụp ảnh tự nhận diện số serial (OCR & AI) và lưu trữ ảnh hàng hóa ngay trên điện thoại.">
-  <title>SerialSnap — Quét & Lưu Serial Hàng Hóa</title>
+  <title>Quét Serial — Quét & Lưu Serial Hàng Hóa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg">
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
@@ -22,9 +22,9 @@
     <!-- Top Header -->
     <header class="app-header">
       <div class="header-brand">
-        <img src="./assets/icon.svg" alt="SerialSnap" class="brand-logo" width="32" height="32">
+        <img src="./assets/icon.svg" alt="Quét Serial" class="brand-logo" width="32" height="32">
         <div class="brand-text">
-          <h1 class="brand-title">SerialSnap</h1>
+          <h1 class="brand-title">Quét Serial</h1>
           <span class="brand-sub" id="header-subtitle">Quét &amp; Lưu Serial</span>
         </div>
       </div>
@@ -141,14 +141,33 @@
         <div id="panel-barcode" class="mode-panel active">
           <div class="camera-card">
             <div class="camera-stage" id="barcode-stage">
-              <div id="barcode-reader" class="barcode-reader-host"></div>
+              <video id="barcode-video" class="barcode-video hidden" autoplay playsinline muted></video>
+              <div id="barcode-reader" class="barcode-reader-host hidden"></div>
+
+              <!-- Fast Barcode Scan Reticle Overlay -->
+              <div id="barcode-guide-overlay" class="barcode-guide-overlay hidden">
+                <div class="barcode-guide-mask-top"></div>
+                <div class="barcode-guide-middle">
+                  <div class="barcode-guide-mask-side"></div>
+                  <div class="barcode-guide-box" id="barcode-guide-box">
+                    <span class="corner tl"></span>
+                    <span class="corner tr"></span>
+                    <span class="corner bl"></span>
+                    <span class="corner br"></span>
+                    <span class="barcode-laser"></span>
+                    <span class="barcode-guide-hint">Đưa mã vạch vào khung • Chạm để lấy nét</span>
+                  </div>
+                  <div class="barcode-guide-mask-side"></div>
+                </div>
+                <div class="barcode-guide-mask-bottom"></div>
+              </div>
 
               <!-- Idle overlay before camera starts -->
               <div id="barcode-idle" class="camera-idle">
                 <div class="camera-idle-icon">
                   <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="8" x2="7" y2="16"/><line x1="11" y1="8" x2="11" y2="16"/><line x1="15" y1="8" x2="15" y2="16"/><line x1="18" y1="8" x2="18" y2="16"/></svg>
                 </div>
-                <p class="camera-idle-title">Quét mã vạch &amp; QR Code</p>
+                <p class="camera-idle-title">Quét mã vạch &amp; QR Code siêu nhanh</p>
                 <p class="camera-idle-sub">Code128, Code39, EAN, UPC, QR, DataMatrix</p>
                 <button type="button" id="btn-start-barcode" class="btn btn-primary btn-camera-start">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
@@ -161,6 +180,7 @@
                 <div class="camera-hud-top">
                   <span class="live-badge" id="barcode-live-badge"><span class="live-dot"></span> <span id="barcode-live-text">Đang quét mã...</span></span>
                   <div class="camera-hud-actions">
+                    <button type="button" id="btn-barcode-zoom" class="hud-btn hud-btn-text hidden" title="Phóng to camera" aria-label="Phóng to">1x</button>
                     <button type="button" id="btn-barcode-torch" class="hud-btn hidden" title="Bật/tắt đèn pin" aria-label="Đèn pin">
                       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                     </button>
@@ -379,16 +399,18 @@
               <span>Số Serial / IMEI <strong class="req">*</strong></span>
               <span id="scan-method-pill" class="method-pill hidden"></span>
             </label>
-            <div class="input-with-actions">
-              <input
-                type="text"
+            <div class="input-with-actions input-with-actions-top">
+              <textarea
                 id="input-serial"
                 class="form-input input-serial"
-                placeholder="Quét mã, chụp OCR hoặc nhập số serial..."
+                rows="1"
+                placeholder="Quét mã, chụp OCR hoặc nhập serial (nhấn Enter thêm dấu ;)..."
                 autocapitalize="characters"
+                autocomplete="off"
                 spellcheck="false"
+                enterkeyhint="enter"
                 required
-              >
+              ></textarea>
               <button type="button" id="btn-paste-serial" class="input-inline-btn" title="Dán từ bộ nhớ tạm" aria-label="Dán">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
               </button>
@@ -406,29 +428,16 @@
             </div>
           </div>
 
-          <div class="form-row-2">
-            <div class="form-group">
-              <label for="input-product-name" class="form-label">Tên hàng hóa</label>
-              <input
-                type="text"
-                id="input-product-name"
-                class="form-input"
-                list="product-name-suggestions"
-                placeholder="VD: Laptop Dell, Điều hòa..."
-              >
-              <datalist id="product-name-suggestions"></datalist>
-            </div>
-            <div class="form-group">
-              <label for="input-model" class="form-label">Model / Mã SP</label>
-              <input
-                type="text"
-                id="input-model"
-                class="form-input"
-                list="model-suggestions"
-                placeholder="VD: XPS-9530, A2894..."
-              >
-              <datalist id="model-suggestions"></datalist>
-            </div>
+          <div class="form-group">
+            <label for="input-product-name" class="form-label">Tên hàng hóa</label>
+            <input
+              type="text"
+              id="input-product-name"
+              class="form-input"
+              list="product-name-suggestions"
+              placeholder="VD: Laptop Dell, Điều hòa..."
+            >
+            <datalist id="product-name-suggestions"></datalist>
           </div>
 
           <div class="form-group">
@@ -483,7 +492,7 @@
           <div class="search-row">
             <div class="search-box">
               <svg class="search-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="search" id="search-input" class="search-input" placeholder="Tìm số Serial, tên hàng, model, ghi chú...">
+              <input type="search" id="search-input" class="search-input" placeholder="Tìm số Serial, tên hàng, khách hàng, ghi chú...">
               <button type="button" id="btn-clear-search" class="search-clear hidden" aria-label="Xóa tìm kiếm">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               </button>
@@ -516,6 +525,7 @@
               </label>
             </div>
             <div class="batch-actions">
+              <button type="button" id="btn-batch-share" class="btn-xs btn-xs-success">Chia sẻ</button>
               <button type="button" id="btn-batch-export" class="btn-xs btn-xs-accent">Xuất đã chọn</button>
               <button type="button" id="btn-batch-delete" class="btn-xs btn-xs-danger">Xóa</button>
             </div>
@@ -527,6 +537,7 @@
           <span id="list-summary-text">0 mặt hàng • 0 ảnh</span>
           <div class="list-summary-actions">
             <button type="button" id="btn-list-sync-pending" class="btn-link-accent hidden">Đồng bộ Cloud</button>
+            <button type="button" id="btn-list-quick-share" class="btn-link-share">Chia sẻ</button>
             <button type="button" id="btn-list-quick-export" class="btn-link-primary">Xuất Excel / ZIP</button>
           </div>
         </div>
@@ -571,7 +582,7 @@
 
           <div class="form-group">
             <label for="input-drive-folder" class="form-label">Tên thư mục gốc trên Drive</label>
-            <input type="text" id="input-drive-folder" class="form-input" placeholder="SerialSnap_XuatKho" value="SerialSnap_XuatKho">
+            <input type="text" id="input-drive-folder" class="form-input" placeholder="QuetSerial_XuatKho" value="QuetSerial_XuatKho">
           </div>
 
           <div class="setting-row">
@@ -698,7 +709,7 @@
           <div class="settings-card-header">
             <div>
               <h2 class="settings-title">AI Gemini Vision OCR</h2>
-              <p class="settings-desc">Nhận diện siêu chính xác cả tem mờ, góc nghiêng &amp; tự tách số Serial, tên hàng, model.</p>
+              <p class="settings-desc">Nhận diện siêu chính xác cả tem mờ, góc nghiêng &amp; tự tách số Serial, tên hàng.</p>
             </div>
             <span id="gemini-badge" class="status-badge status-neutral">Chưa cài</span>
           </div>
@@ -833,10 +844,10 @@
           <div class="setting-row">
             <div class="setting-info">
               <strong>Đóng dấu thông tin lên góc ảnh (Watermark)</strong>
-              <span>Tự in Mã đơn, Số Serial và ngày giờ lên ảnh làm bằng chứng xuất kho</span>
+              <span>Tự in Tên khách hàng và Ngày lên góc dưới mỗi ảnh</span>
             </div>
             <label class="toggle-switch">
-              <input type="checkbox" id="pref-watermark">
+              <input type="checkbox" id="pref-watermark" checked>
               <span class="toggle-slider"></span>
             </label>
           </div>
@@ -929,7 +940,7 @@
           </button>
         </div>
 
-        <p class="app-version-footer">SerialSnap PWA v1.0 • Dữ liệu lưu an toàn cục bộ (IndexedDB)</p>
+        <p class="app-version-footer">Quét Serial PWA v1.2 • Dữ liệu lưu an toàn cục bộ (IndexedDB)</p>
       </section>
     </main>
 
@@ -994,7 +1005,7 @@
 
       <div class="sheet-footer">
         <button type="button" id="btn-detail-delete" class="btn btn-ghost-danger">Xóa</button>
-        <button type="button" id="btn-detail-share" class="btn btn-secondary hidden">Chia sẻ</button>
+        <button type="button" id="btn-detail-share" class="btn btn-secondary">Chia sẻ</button>
         <button type="button" id="btn-detail-edit" class="btn btn-primary">Chỉnh sửa</button>
       </div>
     </div>
@@ -1028,7 +1039,7 @@
             </div>
             <div class="action-row-info">
               <strong>File Excel (.xlsx)</strong>
-              <span>Danh sách Serial, tên hàng, model, ghi chú &amp; thời gian</span>
+              <span>Danh sách Serial, tên hàng, ghi chú &amp; thời gian</span>
             </div>
           </button>
           <button type="button" class="action-row-btn" data-modal-export="csv">

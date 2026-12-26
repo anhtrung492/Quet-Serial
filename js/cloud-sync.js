@@ -13,14 +13,14 @@ const TELEGRAM_API_BASE = 'https://api.telegram.org';
  * Ready-to-paste Google Apps Script source embedded for 1-tap copy inside Settings.
  */
 export const GOOGLE_APPS_SCRIPT_CODE = `function doGet() {
-  return jsonResponse({ ok: true, service: 'SerialSnap Drive Sync', time: new Date().toISOString() });
+  return jsonResponse({ ok: true, service: 'Quet Serial Drive Sync', time: new Date().toISOString() });
 }
 
 function doPost(e) {
   try {
     var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var action = payload.action || 'upload';
-    var rootName = sanitizeName(payload.rootFolderName || 'SerialSnap_XuatKho');
+    var rootName = sanitizeName(payload.rootFolderName || 'QuetSerial_XuatKho');
     var rootFolder = getOrCreateFolder(DriveApp.getRootFolder(), rootName);
 
     if (action === 'ping') {
@@ -60,7 +60,7 @@ function getOrCreateFolder(parent, name) {
 }
 
 function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
-  var sheetName = 'Nhat_Ky_Xuat_Kho_SerialSnap';
+  var sheetName = 'Nhat_Ky_Xuat_Kho_QuetSerial';
   var files = rootFolder.getFilesByName(sheetName);
   var ss;
   if (files.hasNext()) {
@@ -72,15 +72,15 @@ function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
     try { DriveApp.getRootFolder().removeFile(ssFile); } catch (e) {}
     var s0 = ss.getActiveSheet();
     s0.setName('XuatKho');
-    s0.appendRow(['Thời gian', 'Mã đơn hàng', 'Khách hàng', 'Số Serial', 'Tên hàng hóa', 'Model', 'Ghi chú', 'Cách nhập', 'Số ảnh', 'Thư mục Drive', 'Link ảnh']);
-    s0.getRange(1, 1, 1, 11).setFontWeight('bold');
+    s0.appendRow(['Thời gian', 'Mã đơn hàng', 'Khách hàng', 'Số Serial', 'Tên hàng hóa', 'Ghi chú', 'Cách nhập', 'Số ảnh', 'Thư mục Drive', 'Link ảnh']);
+    s0.getRange(1, 1, 1, 10).setFontWeight('bold');
     s0.setFrozenRows(1);
   }
   var sheet = ss.getSheets()[0];
   var timeStr = Utilities.formatDate(item.createdAt ? new Date(item.createdAt) : new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm:ss');
   var serialVal = String(item.serial || '');
   if (/^\\d{8,}$/.test(serialVal) || /^0\\d+/.test(serialVal)) serialVal = "'" + serialVal;
-  sheet.appendRow([timeStr, item.orderCode || '', item.customer || '', serialVal, item.productName || '', item.model || '', item.notes || '', item.scanMethod || '', fileUrls.length, folderUrl, fileUrls.join('\\n')]);
+  sheet.appendRow([timeStr, item.orderCode || '', item.customer || '', serialVal, item.productName || '', item.notes || '', item.scanMethod || '', fileUrls.length, folderUrl, fileUrls.join('\\n')]);
   return ss.getUrl();
 }
 
@@ -108,8 +108,8 @@ function buildTelegramCaption(item, photoCount) {
     lines.push(`📦 XUẤT KHO SERIAL`);
   }
   lines.push(`🔢 Serial: ${item.serial}`);
-  if (item.productName || item.model) {
-    lines.push(`🏷️ Hàng hóa: ${[item.productName, item.model].filter(Boolean).join(' — ')}`);
+  if (item.productName) {
+    lines.push(`🏷️ Hàng hóa: ${item.productName}`);
   }
   if (item.customer) {
     lines.push(`👤 Khách hàng: ${item.customer}`);
@@ -193,7 +193,7 @@ export async function testTelegramConnection({ botToken, chatId, threadId = '' }
   }
   fd.append(
     'text',
-    `✅ Kết nối SerialSnap thành công!\n🕒 ${formatDateTime(Date.now())}\nẢnh & số Serial xuất kho sẽ được gửi vào đây.`
+    `✅ Kết nối Quét Serial thành công!\n🕒 ${formatDateTime(Date.now())}\nẢnh & số Serial xuất kho sẽ được gửi vào đây.`
   );
 
   return telegramPostForm(botToken, 'sendMessage', fd);
@@ -298,14 +298,14 @@ async function postAppsScript(webAppUrl, payload) {
   return data;
 }
 
-export async function testDriveConnection({ webAppUrl, rootFolderName = 'SerialSnap_XuatKho' }) {
+export async function testDriveConnection({ webAppUrl, rootFolderName = 'QuetSerial_XuatKho' }) {
   return postAppsScript(webAppUrl, {
     action: 'ping',
     rootFolderName,
   });
 }
 
-export async function syncItemToDrive(item, photos, { webAppUrl, rootFolderName = 'SerialSnap_XuatKho', groupByOrder = true }) {
+export async function syncItemToDrive(item, photos, { webAppUrl, rootFolderName = 'QuetSerial_XuatKho', groupByOrder = true }) {
   const encodedPhotos = [];
   const validPhotos = (photos || []).filter((p) => p?.blob);
 
@@ -329,7 +329,6 @@ export async function syncItemToDrive(item, photos, { webAppUrl, rootFolderName 
       orderCode: item.orderCode || '',
       customer: item.customer || '',
       productName: item.productName || '',
-      model: item.model || '',
       notes: item.notes || '',
       scanMethod: methodLabel(item.scanMethod),
       createdAt: item.createdAt,

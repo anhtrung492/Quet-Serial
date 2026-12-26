@@ -38,7 +38,7 @@ function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.84) {
  * - compressed full Blob (maxDim px)
  * - thumbnail Blob (320px)
  * - dimensions & size metadata
- * Optional watermarkText stamps order/serial/timestamp onto the bottom edge.
+ * Optional watermarkText stamps customer name and date onto the bottom edge.
  */
 export async function processPhotoBlob(fileOrBlob, maxDim = 1600, quality = 0.84, watermarkText = '') {
   const img = await blobToImage(fileOrBlob);
@@ -87,16 +87,16 @@ export async function processPhotoBlob(fileOrBlob, maxDim = 1600, quality = 0.84
 }
 
 function drawWatermarkBar(ctx, width, height, text) {
-  const fontSize = Math.max(14, Math.min(30, Math.round(width * 0.024)));
+  const fontSize = Math.max(15, Math.min(32, Math.round(width * 0.025)));
   const padY = Math.round(fontSize * 0.55);
   const padX = Math.round(fontSize * 0.75);
   const barH = fontSize + padY * 2;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.74)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
   ctx.fillRect(0, height - barH, width, barH);
 
-  ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+  ctx.font = `600 ${fontSize}px 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`;
   ctx.fillStyle = '#F8FAFC';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';

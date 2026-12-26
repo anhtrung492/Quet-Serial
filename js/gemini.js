@@ -11,10 +11,9 @@ Hãy phân tích hình ảnh tem nhãn / sản phẩm này và trả về JSON d
 {
   "serial": "số Serial / S/N / IMEI / Service Tag chính xác nhất (nếu không có thì để chuỗi rỗng)",
   "candidates": [
-    { "value": "mã tìm thấy", "label": "S/N hoặc IMEI hoặc P/N hoặc Model hoặc MAC hoặc Barcode" }
+    { "value": "mã tìm thấy", "label": "S/N hoặc IMEI hoặc P/N hoặc MAC hoặc Barcode" }
   ],
   "productName": "tên sản phẩm / thương hiệu nếu nhìn thấy trên tem hoặc ảnh (không chắc thì để rỗng)",
-  "model": "mã model sản phẩm nếu thấy trên tem (không chắc thì để rỗng)",
   "rawText": "toàn bộ văn bản quan trọng đọc được từ ảnh"
 }
 
@@ -22,7 +21,7 @@ Quy tắc quan trọng:
 1. Chú ý phân biệt kỹ số 0 (zero) và chữ O, số 1 và chữ I/l, số 5 và chữ S, số 8 và chữ B.
 2. Ưu tiên mã có nhãn S/N, SN, Serial, Serial No, Service Tag, IMEI làm "serial" chính.
 3. Giữ nguyên dấu gạch ngang nếu có trong số serial, bỏ khoảng trắng thừa ở đầu/cuối.
-4. Liệt kê tất cả các mã có khả năng là serial/IMEI/PN/Model trong mảng "candidates" để người dùng có thể chọn nhanh.`;
+4. Liệt kê tất cả các mã có khả năng là serial/IMEI/PN trong mảng "candidates" để người dùng có thể chọn nhanh.`;
 
 /**
  * Analyzes an image blob via Gemini Vision API and returns structured serial info.
@@ -106,7 +105,6 @@ export async function runGeminiOcr(imageBlob, { apiKey, model = 'gemini-2.5-flas
       serial: '',
       candidates: [],
       productName: '',
-      model: '',
       rawText: textPart,
     };
   }
@@ -143,7 +141,6 @@ export async function runGeminiOcr(imageBlob, { apiKey, model = 'gemini-2.5-flas
     serial: primarySerial || Array.from(candMap.values())[0]?.value || '',
     candidates: Array.from(candMap.values()),
     productName: String(parsed.productName || '').trim(),
-    model: String(parsed.model || '').trim(),
     rawText: String(parsed.rawText || '').trim(),
   };
 }
