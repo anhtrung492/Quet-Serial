@@ -34,8 +34,8 @@ function doPost(e) {
     var targetFolder = getOrCreateFolder(rootFolder, monthName);
 
     if (payload.groupByOrder !== false) {
-      var orderFolder = item.orderCode ? sanitizeName(item.orderCode) : 'Khong_Co_Ma_Don';
-      targetFolder = getOrCreateFolder(targetFolder, orderFolder);
+      var customerFolder = item.customer ? sanitizeName(item.customer) : 'Chua_Nhap_Khach_Hang';
+      targetFolder = getOrCreateFolder(targetFolder, customerFolder);
     }
 
     var fileUrls = [];
@@ -72,15 +72,15 @@ function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
     try { DriveApp.getRootFolder().removeFile(ssFile); } catch (e) {}
     var s0 = ss.getActiveSheet();
     s0.setName('XuatKho');
-    s0.appendRow(['Thời gian', 'Mã đơn hàng', 'Khách hàng', 'Số Serial', 'Tên hàng hóa', 'Ghi chú', 'Cách nhập', 'Số ảnh', 'Thư mục Drive', 'Link ảnh']);
-    s0.getRange(1, 1, 1, 10).setFontWeight('bold');
+    s0.appendRow(['Thời gian', 'Tên khách hàng', 'Tên hàng hóa', 'Số Serial', 'Cách nhập', 'Số ảnh', 'Thư mục Drive', 'Link ảnh']);
+    s0.getRange(1, 1, 1, 8).setFontWeight('bold');
     s0.setFrozenRows(1);
   }
   var sheet = ss.getSheets()[0];
   var timeStr = Utilities.formatDate(item.createdAt ? new Date(item.createdAt) : new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm:ss');
   var serialVal = String(item.serial || '');
   if (/^\\d{8,}$/.test(serialVal) || /^0\\d+/.test(serialVal)) serialVal = "'" + serialVal;
-  sheet.appendRow([timeStr, item.orderCode || '', item.customer || '', serialVal, item.productName || '', item.notes || '', item.scanMethod || '', fileUrls.length, folderUrl, fileUrls.join('\\n')]);
+  sheet.appendRow([timeStr, item.customer || '', item.productName || '', serialVal, item.scanMethod || '', fileUrls.length, folderUrl, fileUrls.join('\\n')]);
   return ss.getUrl();
 }
 
@@ -93,30 +93,22 @@ function jsonResponse(obj) {
 }`;
 
 function buildPhotoName(item, photo, index) {
-  const orderPart = item.orderCode ? `${sanitizeFilename(item.orderCode)}_` : '';
+  const customerPart = item.customer ? `${sanitizeFilename(item.customer)}_` : '';
   const serialPart = sanitizeFilename(item.serial || item.id);
   const num = String(index + 1).padStart(2, '0');
   const tag = photo.type === 'serial' ? 'tem-serial' : 'hang-hoa';
-  return `${orderPart}${serialPart}_${num}_${tag}.jpg`;
+  return `${customerPart}${serialPart}_${num}_${tag}.jpg`;
 }
 
 function buildTelegramCaption(item, photoCount) {
   const lines = [];
-  if (item.orderCode) {
-    lines.push(`📦 ĐƠN HÀNG: ${item.orderCode}`);
-  } else {
-    lines.push(`📦 XUẤT KHO SERIAL`);
-  }
-  lines.push(`🔢 Serial: ${item.serial}`);
-  if (item.productName) {
-    lines.push(`🏷️ Hàng hóa: ${item.productName}`);
-  }
   if (item.customer) {
     lines.push(`👤 Khách hàng: ${item.customer}`);
   }
-  if (item.notes) {
-    lines.push(`📝 Ghi chú: ${item.notes}`);
+  if (item.productName) {
+    lines.push(`📦 Hàng hóa: ${item.productName}`);
   }
+  lines.push(`🔢 Serial: ${item.serial}`);
   lines.push(`🕒 ${formatDateTime(item.createdAt)} • ${methodLabel(item.scanMethod)}${photoCount ? ` • ${photoCount} ảnh` : ''}`);
   // Telegram photo captions have a 1024-char limit
   return lines.join('\n').slice(0, 1000);
@@ -326,10 +318,8 @@ export async function syncItemToDrive(item, photos, { webAppUrl, rootFolderName 
     item: {
       id: item.id,
       serial: item.serial,
-      orderCode: item.orderCode || '',
       customer: item.customer || '',
       productName: item.productName || '',
-      notes: item.notes || '',
       scanMethod: methodLabel(item.scanMethod),
       createdAt: item.createdAt,
     },

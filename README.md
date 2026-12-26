@@ -4,7 +4,8 @@
 
 ## Tính năng nổi bật
 
-- **Phiên Đơn Hàng Xuất Kho:** Nhập hoặc quét mã vạch **Mã đơn hàng / Vận đơn**, Khách hàng, Số lượng dự kiến (đếm tiến độ `3 / 5` tự báo chuông khi đủ hàng) và giữ cố định đơn hàng khi quét hàng loạt.
+- **Nhập liệu gọn nhẹ theo Khách hàng & Hàng hóa:** Chỉ cần nhập **Tên khách hàng** và **Tên hàng hóa**, kèm 2 nút thao tác nhanh **Hàng hóa mới** (giữ nguyên tên khách hàng) và **Khách hàng mới**.
+- **Danh sách nhóm gọn theo Khách hàng → Tên hàng hóa → Serial tổng:** Tự động gộp tất cả số Serial của cùng hàng hóa thành một chuỗi cách nhau bởi dấu `;`, danh sách gọn sạch không hiện ảnh — bấm **Chi tiết** mới hiển thị toàn bộ hình ảnh đính kèm.
 - **Chế độ Quét & Chụp Liên Tục (Continuous Mode):**
   - **Quét mã liên tục:** Camera luôn mở — vừa đưa mã vạch vào là tự bíp, tự chụp ảnh tem, tự lưu ngay và chống trùng mã trong cùng đơn; bấm **`+ Chụp ảnh hàng`** ngay trên camera để gắn thêm ảnh thùng/hàng hóa mà không cần tắt camera.
   - **Chụp OCR liên tục:** Giữ camera mở để chụp nhiều ảnh hàng hóa (`Chụp hàng`) và tem Serial liên tiếp, hỗ trợ tùy chọn **Tự lưu** ngay khi OCR nhận diện xong.

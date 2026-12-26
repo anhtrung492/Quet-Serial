@@ -53,12 +53,12 @@ function doPost(e) {
       var monthName = Utilities.formatDate(now, Session.getScriptTimeZone(), 'yyyy-MM');
       var targetFolder = getOrCreateFolder(rootFolder, monthName);
 
-      // Thư mục theo mã đơn hàng (nếu bật)
+      // Thư mục theo tên khách hàng (nếu bật)
       if (groupByOrder) {
-        var orderFolderName = item.orderCode
-          ? sanitizeName(item.orderCode)
-          : 'Khong_Co_Ma_Don';
-        targetFolder = getOrCreateFolder(targetFolder, orderFolderName);
+        var customerFolderName = item.customer
+          ? sanitizeName(item.customer)
+          : 'Chua_Nhap_Khach_Hang';
+        targetFolder = getOrCreateFolder(targetFolder, customerFolderName);
       }
 
       var fileUrls = [];
@@ -116,17 +116,15 @@ function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
     sheet0.setName('XuatKho');
     sheet0.appendRow([
       'Thời gian',
-      'Mã đơn hàng',
-      'Khách hàng',
-      'Số Serial',
+      'Tên khách hàng',
       'Tên hàng hóa',
-      'Ghi chú',
+      'Số Serial',
       'Cách nhập',
       'Số ảnh',
       'Thư mục Drive',
       'Link ảnh',
     ]);
-    sheet0.getRange(1, 1, 1, 10).setFontWeight('bold');
+    sheet0.getRange(1, 1, 1, 8).setFontWeight('bold');
     sheet0.setFrozenRows(1);
   }
 
@@ -145,11 +143,9 @@ function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
 
   sheet.appendRow([
     timeStr,
-    item.orderCode || '',
     item.customer || '',
-    serialVal,
     item.productName || '',
-    item.notes || '',
+    serialVal,
     item.scanMethod || '',
     fileUrls.length,
     folderUrl,

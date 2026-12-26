@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quet-serial-v1.2.0';
+const CACHE_NAME = 'quet-serial-v1.3.0';
 
 const APP_SHELL = [
   './',
@@ -10,6 +10,7 @@ const APP_SHELL = [
   './js/db.js',
   './js/export.js',
   './js/gemini.js',
+  './js/grouping.js',
   './js/image-utils.js',
   './js/ocr.js',
   './js/scanner.js',

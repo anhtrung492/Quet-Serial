@@ -53,70 +53,60 @@
     <main class="app-main">
       <!-- ==================== VIEW 1: SCAN & ADD ==================== -->
       <section id="view-scan" class="view active" aria-label="Quét và thêm hàng hóa">
-        <!-- Warehouse Dispatch Order Session Card -->
-        <div id="order-session-card" class="card order-card">
+        <!-- Customer & Product Session Card -->
+        <div id="session-card" class="card order-card">
           <div class="order-card-head">
             <div class="order-head-left">
               <span class="order-icon-badge">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               </span>
               <div class="order-head-titles">
-                <strong>Đơn hàng xuất kho</strong>
-                <span id="order-active-summary" class="order-sub">Chưa chọn mã đơn (tùy chọn)</span>
+                <strong>Khách hàng &amp; Hàng hóa</strong>
+                <span id="session-active-summary" class="order-sub">Nhập tên khách hàng và tên hàng hóa</span>
               </div>
             </div>
             <div class="order-head-right">
-              <span id="order-progress-pill" class="order-progress-pill hidden">0 món</span>
-              <button type="button" id="btn-toggle-order-card" class="icon-btn-sm" title="Mở rộng / Thu gọn" aria-label="Thu gọn đơn hàng">
+              <span id="session-count-pill" class="order-progress-pill hidden">0 serial</span>
+              <button type="button" id="btn-toggle-session-card" class="icon-btn-sm" title="Mở rộng / Thu gọn" aria-label="Thu gọn">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
               </button>
             </div>
           </div>
 
-          <div id="order-card-body" class="order-card-body">
-            <div class="order-input-row">
-              <div class="form-group">
-                <label for="input-order-code" class="form-label">Mã đơn hàng / Vận đơn</label>
-                <div class="input-with-actions">
-                  <input
-                    type="text"
-                    id="input-order-code"
-                    class="form-input mono-input order-code-input"
-                    list="order-code-suggestions"
-                    placeholder="VD: DH-2026-089"
-                    autocapitalize="characters"
-                    spellcheck="false"
-                  >
-                  <button type="button" id="btn-scan-order-code" class="input-inline-btn input-inline-btn-accent" title="Quét mã vạch đơn hàng" aria-label="Quét mã đơn hàng">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="8" y1="8" x2="8" y2="16"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="16" y1="8" x2="16" y2="16"/></svg>
-                  </button>
-                </div>
-                <datalist id="order-code-suggestions"></datalist>
-              </div>
-              <div class="form-group order-target-group">
-                <label for="input-order-target" class="form-label">SL dự kiến</label>
-                <input type="number" id="input-order-target" class="form-input" min="1" max="9999" placeholder="VD: 5" inputmode="numeric">
-              </div>
+          <div id="session-card-body" class="order-card-body">
+            <div class="form-group">
+              <label for="input-customer" class="form-label">Tên khách hàng</label>
+              <input
+                type="text"
+                id="input-customer"
+                class="form-input"
+                list="customer-suggestions"
+                placeholder="Nhập tên khách hàng..."
+              >
+              <datalist id="customer-suggestions"></datalist>
             </div>
 
-            <div class="form-row-2">
-              <div class="form-group">
-                <label for="input-customer" class="form-label">Khách hàng / Nơi nhận</label>
-                <input type="text" id="input-customer" class="form-input" list="customer-suggestions" placeholder="Tên khách hoặc đại lý...">
-                <datalist id="customer-suggestions"></datalist>
-              </div>
-              <div class="form-group">
-                <label for="input-default-product" class="form-label">Tên hàng chung (tùy chọn)</label>
-                <input type="text" id="input-default-product" class="form-input" list="product-name-suggestions" placeholder="Tự điền khi quét liên tục">
-              </div>
+            <div class="form-group">
+              <label for="input-product-name" class="form-label">Tên hàng hóa</label>
+              <input
+                type="text"
+                id="input-product-name"
+                class="form-input"
+                list="product-name-suggestions"
+                placeholder="VD: Máy lạnh Daikin, Laptop Dell..."
+              >
+              <datalist id="product-name-suggestions"></datalist>
             </div>
 
-            <div class="order-card-footer">
-              <label class="mini-switch">
-                <input type="checkbox" id="pref-keep-order" checked>
-                <span>Giữ đơn khi lưu món tiếp</span>
-              </label>
-              <button type="button" id="btn-new-order" class="btn-xs">Đơn mới</button>
+            <div class="session-action-row">
+              <button type="button" id="btn-new-product" class="btn-session btn-session-product">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>Hàng hóa mới</span>
+              </button>
+              <button type="button" id="btn-new-customer" class="btn-session btn-session-customer">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+                <span>Khách hàng mới</span>
+              </button>
             </div>
           </div>
         </div>
@@ -424,30 +414,8 @@
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 <span id="duplicate-alert-msg">Số Serial này đã tồn tại trong danh sách!</span>
               </div>
-              <button type="button" id="btn-view-duplicate" class="btn-xs">Xem bản ghi</button>
+              <button type="button" id="btn-view-duplicate" class="btn-xs">Xem chi tiết</button>
             </div>
-          </div>
-
-          <div class="form-group">
-            <label for="input-product-name" class="form-label">Tên hàng hóa</label>
-            <input
-              type="text"
-              id="input-product-name"
-              class="form-input"
-              list="product-name-suggestions"
-              placeholder="VD: Laptop Dell, Điều hòa..."
-            >
-            <datalist id="product-name-suggestions"></datalist>
-          </div>
-
-          <div class="form-group">
-            <label for="input-notes" class="form-label">Ghi chú</label>
-            <textarea
-              id="input-notes"
-              class="form-input form-textarea"
-              rows="2"
-              placeholder="Tình trạng hàng, vị trí kho, tên khách hàng..."
-            ></textarea>
           </div>
 
           <!-- Attached Photos Strip -->
@@ -492,7 +460,7 @@
           <div class="search-row">
             <div class="search-box">
               <svg class="search-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="search" id="search-input" class="search-input" placeholder="Tìm số Serial, tên hàng, khách hàng, ghi chú...">
+              <input type="search" id="search-input" class="search-input" placeholder="Tìm khách hàng, tên hàng hóa, số Serial...">
               <button type="button" id="btn-clear-search" class="search-clear hidden" aria-label="Xóa tìm kiếm">
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               </button>
@@ -511,8 +479,9 @@
             <select id="sort-select" class="sort-select" aria-label="Sắp xếp">
               <option value="newest">Mới nhất</option>
               <option value="oldest">Cũ nhất</option>
+              <option value="customer-asc">Khách hàng A-Z</option>
+              <option value="name-asc">Tên hàng A-Z</option>
               <option value="serial-asc">Serial A-Z</option>
-              <option value="name-asc">Tên A-Z</option>
             </select>
           </div>
 
@@ -587,8 +556,8 @@
 
           <div class="setting-row">
             <div class="setting-info">
-              <strong>Phân thư mục theo Mã đơn hàng</strong>
-              <span>Tự tạo thư mục riêng cho từng đơn hàng (VD: 2026-12 / DH-089)</span>
+              <strong>Phân thư mục theo Tên khách hàng</strong>
+              <span>Tự tạo thư mục riêng cho từng khách hàng (VD: 2026-12 / Nguyen_Van_A)</span>
             </div>
             <label class="toggle-switch">
               <input type="checkbox" id="pref-drive-group-order" checked>
@@ -966,16 +935,16 @@
 
   <!-- ==================== MODALS & OVERLAYS ==================== -->
   <!-- Item Detail Bottom Sheet -->
-  <div id="detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detail-serial">
+  <div id="detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detail-title">
     <div class="bottom-sheet">
       <div class="sheet-handle"></div>
       <div class="sheet-header">
         <div class="sheet-title-wrap">
-          <span class="sheet-eyebrow" id="detail-method-label">Mã vạch</span>
-          <h2 class="detail-serial-title" id="detail-serial">SN-000000</h2>
+          <span class="sheet-eyebrow" id="detail-customer-label">Khách hàng</span>
+          <h2 class="detail-serial-title" id="detail-title">Tên hàng hóa</h2>
         </div>
         <div class="sheet-header-actions">
-          <button type="button" id="btn-detail-copy" class="icon-btn" title="Sao chép Serial" aria-label="Sao chép">
+          <button type="button" id="btn-detail-copy" class="icon-btn" title="Sao chép Serial tổng" aria-label="Sao chép">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           </button>
           <button type="button" id="btn-detail-close" class="icon-btn" title="Đóng" aria-label="Đóng">
@@ -986,7 +955,10 @@
 
       <div class="sheet-body">
         <div class="detail-meta-grid" id="detail-meta-grid"></div>
-        <div id="detail-notes-wrap" class="detail-notes hidden"></div>
+        <div class="detail-serial-section">
+          <span class="detail-section-label">Serial tổng (cách nhau dấu ;)</span>
+          <div id="detail-serial-all" class="detail-serial-box"></div>
+        </div>
 
         <!-- Cloud sync status & quick manual upload -->
         <div id="detail-sync-box" class="detail-sync-box">
@@ -1039,7 +1011,7 @@
             </div>
             <div class="action-row-info">
               <strong>File Excel (.xlsx)</strong>
-              <span>Danh sách Serial, tên hàng, ghi chú &amp; thời gian</span>
+              <span>Danh sách Khách hàng, Tên hàng hóa, Serial tổng &amp; thời gian</span>
             </div>
           </button>
           <button type="button" class="action-row-btn" data-modal-export="csv">

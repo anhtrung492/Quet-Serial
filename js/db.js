@@ -121,10 +121,8 @@ export async function saveItemWithPhotos(itemData, photosDraft = []) {
     id: itemId,
     serial: String(itemData.serial || '').trim(),
     serialNormalized: normalizeSerial(itemData.serial),
-    orderCode: String(itemData.orderCode || '').trim(),
     customer: String(itemData.customer || '').trim(),
     productName: String(itemData.productName || '').trim(),
-    notes: String(itemData.notes || '').trim(),
     scanMethod: itemData.scanMethod || 'manual',
     photoCount: normalizedPhotos.length,
     coverPhotoId: normalizedPhotos[0]?.id || null,
@@ -189,13 +187,16 @@ export async function getAllPhotos() {
   return reqToPromise(tx.objectStore(STORE_PHOTOS).getAll());
 }
 
-export async function findItemsBySerial(serial, excludeId = null) {
+export async function findItemsBySerial(serial, excludeIds = null) {
   const tokens = extractSerialTokens(serial);
   if (!tokens.length) return [];
   const tokenSet = new Set(tokens);
+  const excluded = excludeIds
+    ? new Set(Array.isArray(excludeIds) || excludeIds instanceof Set ? excludeIds : [excludeIds])
+    : null;
   const items = await getAllItems();
   return items.filter((item) => {
-    if (excludeId && item.id === excludeId) return false;
+    if (excluded && excluded.has(item.id)) return false;
     const itemTokens = extractSerialTokens(item.serial);
     return itemTokens.some((t) => tokenSet.has(t));
   });
