@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quet-serial-v1.4.0';
+const CACHE_NAME = 'quet-serial-v1.5.0';
 
 const APP_SHELL = [
   './',
@@ -23,7 +23,20 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL.map((url) =>
+            fetch(new Request(url, { cache: 'reload' }))
+              .then((res) => {
+                if (res && res.ok) return cache.put(url, res);
+              })
+              .catch(() => {})
+          )
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -56,10 +69,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin app files: Network-first with cache fallback (so GitHub Pages updates appear quickly)
+  // Same-origin app files: Network-first with HTTP revalidation (prevents GitHub Pages 10-min cache skew!)
   if (url.origin === self.location.origin) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
           if (res && res.status === 200 && res.type === 'basic') {
             const copy = res.clone();
@@ -67,7 +80,11 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+        .catch(() =>
+          caches
+            .match(req, { ignoreSearch: true })
+            .then((cached) => cached || caches.match('./index.html'))
+        )
     );
     return;
   }

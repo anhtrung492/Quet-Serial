@@ -6,8 +6,7 @@
  * - Full JSON Backup & Restore (with embedded photos)
  */
 
-import { getPhotosByItemId, saveItemWithPhotos } from './db.js';
-import { groupItemsByCustomerAndProduct } from './grouping.js';
+import { getPhotosByItemId, groupItemsByCustomerAndProduct, saveItemWithPhotos } from './db.js';
 import { base64ToBlob, blobToBase64, processPhotoBlob } from './image-utils.js';
 import {
   escapeHtml,

@@ -14,6 +14,7 @@ import {
 } from './cloud-sync.js';
 import {
   appendPhotoToItem,
+  buildDuplicateSerialTokenSet,
   clearAllData,
   deleteItems,
   extractSerialTokens,
@@ -22,7 +23,9 @@ import {
   getItemById,
   getPhotosByItemId,
   getStorageStats,
+  groupItemsByCustomerAndProduct,
   saveItemWithPhotos,
+  splitDisplaySerialTokens,
   updateItemSyncStatus,
 } from './db.js';
 import {
@@ -33,11 +36,6 @@ import {
   importJsonBackup,
 } from './export.js';
 import { runGeminiOcr, testGeminiConnection } from './gemini.js';
-import {
-  buildDuplicateSerialTokenSet,
-  groupItemsByCustomerAndProduct,
-  splitDisplaySerialTokens,
-} from './grouping.js';
 import { captureVideoFrame, processPhotoBlob } from './image-utils.js';
 import { runLocalOcr } from './ocr.js';
 import { BarcodeScannerController, OcrCameraController, preloadBarcodeEngine } from './scanner.js';
@@ -317,16 +315,18 @@ function updateSessionUI() {
   const summaryEl = document.getElementById('session-active-summary');
   const pillEl = document.getElementById('session-count-pill');
 
-  if (!customer && !productName) {
-    summaryEl.textContent = 'Nhập tên khách hàng và tên hàng hóa';
-    pillEl.classList.add('hidden');
-  } else {
-    summaryEl.textContent = [customer || 'Chưa nhập khách', productName || 'Chưa nhập hàng hóa'].join(' • ');
-    if (count > 0) {
-      pillEl.textContent = `${count} serial`;
-      pillEl.classList.remove('hidden');
-    } else {
+  if (summaryEl && pillEl) {
+    if (!customer && !productName) {
+      summaryEl.textContent = 'Nhập tên khách hàng và tên hàng hóa';
       pillEl.classList.add('hidden');
+    } else {
+      summaryEl.textContent = [customer || 'Chưa nhập khách', productName || 'Chưa nhập hàng hóa'].join(' • ');
+      if (count > 0) {
+        pillEl.textContent = `${count} serial`;
+        pillEl.classList.remove('hidden');
+      } else {
+        pillEl.classList.add('hidden');
+      }
     }
   }
 
@@ -354,14 +354,26 @@ function updateBarcodeLiveBadgeText() {
 
 // ==================== CAMERA LIFECYCLE ====================
 async function stopAllCameras() {
-  flushLastContinuousSync();
-  if (barcodeScanner.isRunning) {
-    await barcodeScanner.stop();
+  try {
+    flushLastContinuousSync();
+  } catch {
+    // Ignore sync flush errors while stopping camera
+  }
+  try {
+    if (barcodeScanner.isRunning) {
+      await barcodeScanner.stop();
+    }
+  } catch {
+    // Ignore camera stop errors
   }
   updateBarcodeCameraUI(false);
 
-  if (ocrCamera && ocrCamera.isRunning) {
-    ocrCamera.stop();
+  try {
+    if (ocrCamera && ocrCamera.isRunning) {
+      ocrCamera.stop();
+    }
+  } catch {
+    // Ignore OCR camera stop errors
   }
   updateOcrCameraUI(false, false);
 }
@@ -370,15 +382,17 @@ function updateBarcodeCameraUI(
   running,
   { torchSupported = false, zoomSupported = false, zoomLabel = '1x', usingFallback = false } = {}
 ) {
-  document.getElementById('barcode-idle').classList.toggle('hidden', running);
-  document.getElementById('barcode-hud').classList.toggle('hidden', !running);
-  document.getElementById('barcode-video').classList.toggle('hidden', !running || usingFallback);
-  document.getElementById('barcode-guide-overlay').classList.toggle('hidden', !running || usingFallback);
-  document.getElementById('barcode-reader').classList.toggle('hidden', !running || !usingFallback);
+  document.getElementById('barcode-idle')?.classList.toggle('hidden', running);
+  document.getElementById('barcode-hud')?.classList.toggle('hidden', !running);
+  document.getElementById('barcode-video')?.classList.toggle('hidden', !running || usingFallback);
+  document.getElementById('barcode-guide-overlay')?.classList.toggle('hidden', !running || usingFallback);
+  document.getElementById('barcode-reader')?.classList.toggle('hidden', !running || !usingFallback);
 
   const torchBtn = document.getElementById('btn-barcode-torch');
-  torchBtn.classList.toggle('hidden', !torchSupported);
-  torchBtn.classList.toggle('active', barcodeScanner.torchOn);
+  if (torchBtn) {
+    torchBtn.classList.toggle('hidden', !torchSupported);
+    torchBtn.classList.toggle('active', barcodeScanner.torchOn);
+  }
 
   const zoomBtn = document.getElementById('btn-barcode-zoom');
   if (zoomBtn) {
@@ -388,28 +402,29 @@ function updateBarcodeCameraUI(
   }
 
   const showCont = running && state.settings.continuousScan;
-  document.getElementById('continuous-hud-bar').classList.toggle('hidden', !showCont);
+  document.getElementById('continuous-hud-bar')?.classList.toggle('hidden', !showCont);
   updateBarcodeLiveBadgeText();
 }
 
 function updateOcrCameraUI(running, torchSupported = false) {
-  document.getElementById('ocr-video').classList.toggle('hidden', !running);
-  document.getElementById('ocr-guide-overlay').classList.toggle('hidden', !running);
-  document.getElementById('ocr-idle').classList.toggle('hidden', running);
-  document.getElementById('ocr-hud').classList.toggle('hidden', !running);
+  document.getElementById('ocr-video')?.classList.toggle('hidden', !running);
+  document.getElementById('ocr-guide-overlay')?.classList.toggle('hidden', !running);
+  document.getElementById('ocr-idle')?.classList.toggle('hidden', running);
+  document.getElementById('ocr-hud')?.classList.toggle('hidden', !running);
   const torchBtn = document.getElementById('btn-ocr-torch');
-  torchBtn.classList.toggle('hidden', !torchSupported);
-  torchBtn.classList.toggle('active', Boolean(ocrCamera?.torchOn));
-  document.getElementById('ocr-burst-count').textContent = `${state.draftPhotos.length} ảnh`;
+  if (torchBtn) {
+    torchBtn.classList.toggle('hidden', !torchSupported);
+    torchBtn.classList.toggle('active', Boolean(ocrCamera?.torchOn));
+  }
+  const burstEl = document.getElementById('ocr-burst-count');
+  if (burstEl) burstEl.textContent = `${state.draftPhotos.length} ảnh`;
 }
 
 // ==================== NAVIGATION & MODES ====================
 async function switchView(viewName) {
-  if (viewName !== 'scan') {
-    await stopAllCameras();
-  }
   state.activeView = viewName;
 
+  // Toggle active view & nav tab immediately so navigation never stalls
   document.querySelectorAll('.view').forEach((el) => {
     el.classList.toggle('active', el.id === `view-${viewName}`);
   });
@@ -417,12 +432,25 @@ async function switchView(viewName) {
     btn.classList.toggle('active', btn.dataset.view === viewName);
   });
 
-  if (viewName === 'list') {
-    await refreshInventoryList();
-  } else if (viewName === 'settings') {
-    await refreshStorageStats();
+  if (viewName !== 'scan') {
+    await stopAllCameras();
   }
-  window.scrollTo({ top: 0, behavior: 'instant' });
+
+  try {
+    if (viewName === 'list') {
+      await refreshInventoryList();
+    } else if (viewName === 'settings') {
+      await refreshStorageStats();
+    }
+  } catch (err) {
+    showToast(err?.message || 'Không thể tải danh sách dữ liệu', 'error', 4000);
+  }
+
+  try {
+    window.scrollTo(0, 0);
+  } catch {
+    // Ignore scroll errors
+  }
 }
 
 async function switchScanMode(mode) {
@@ -2160,42 +2188,47 @@ async function refreshStorageStats() {
 
 // ==================== EVENT WIRING ====================
 function bindEvents() {
+  const on = (id, ev, handler) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener(ev, handler);
+  };
+
   // Bottom navigation
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
 
   // Header actions
-  document.getElementById('btn-header-sync').addEventListener('click', () => syncAllUnsyncedItems(false));
-  document.getElementById('btn-header-export').addEventListener('click', async () => {
+  on('btn-header-sync', 'click', () => syncAllUnsyncedItems(false));
+  on('btn-header-export', 'click', async () => {
     await loadAllItemsIntoState();
     openExportModal(null);
   });
 
-  document.getElementById('btn-install-pwa').addEventListener('click', async () => {
+  on('btn-install-pwa', 'click', async () => {
     if (!state.deferredInstallPrompt) return;
     state.deferredInstallPrompt.prompt();
     const { outcome } = await state.deferredInstallPrompt.userChoice;
     if (outcome === 'accepted') {
-      document.getElementById('btn-install-pwa').classList.add('hidden');
+      document.getElementById('btn-install-pwa')?.classList.add('hidden');
     }
     state.deferredInstallPrompt = null;
   });
 
   // Customer & Product Session Card events
-  document.getElementById('btn-toggle-session-card').addEventListener('click', () => {
-    document.getElementById('session-card').classList.toggle('collapsed');
+  on('btn-toggle-session-card', 'click', () => {
+    document.getElementById('session-card')?.classList.toggle('collapsed');
   });
-  document.getElementById('input-customer').addEventListener('input', (e) => {
+  on('input-customer', 'input', (e) => {
     state.customer = e.target.value;
     updateSessionUI();
   });
-  document.getElementById('input-product-name').addEventListener('input', (e) => {
+  on('input-product-name', 'input', (e) => {
     state.productName = e.target.value;
     updateSessionUI();
   });
-  document.getElementById('btn-new-product').addEventListener('click', handleNewProduct);
-  document.getElementById('btn-new-customer').addEventListener('click', handleNewCustomer);
+  on('btn-new-product', 'click', handleNewProduct);
+  on('btn-new-customer', 'click', handleNewCustomer);
 
   // Scan mode tabs
   document.querySelectorAll('.mode-tab').forEach((tab) => {
@@ -2936,9 +2969,12 @@ function setupPwa() {
 
   if ('serviceWorker' in navigator && window.isSecureContext) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {
-        // Ignore SW registration failure
-      });
+      navigator.serviceWorker
+        .register('./sw.js')
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {
+          // Ignore SW registration failure
+        });
     });
   }
 }
@@ -2947,7 +2983,7 @@ async function init() {
   ocrCamera = new OcrCameraController(document.getElementById('ocr-video'));
 
   if (!window.isSecureContext) {
-    document.getElementById('insecure-banner').classList.remove('hidden');
+    document.getElementById('insecure-banner')?.classList.remove('hidden');
   }
 
   applySettingsToUI();
