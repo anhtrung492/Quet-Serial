@@ -1,6 +1,6 @@
 {
-  "name": "Quét Serial",
-  "short_name": "Quét Serial",
+  "name": "SerialSnap — Quét & Lưu Serial Hàng Hóa",
+  "short_name": "SerialSnap",
   "description": "Ứng dụng quét mã vạch, chụp ảnh tự nhận diện số Serial (OCR & AI Gemini) và lưu trữ hình ảnh hàng hóa ngay trên điện thoại.",
   "start_url": "./",
   "scope": "./",

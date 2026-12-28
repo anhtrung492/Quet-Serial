@@ -89,6 +89,7 @@ export async function runLocalOcr(imageBlob, onProgress) {
     serial: candidates[0]?.value || '',
     candidates,
     productName: '',
+    model: extractModelCandidate(rawText),
     rawText,
     confidence: Math.round(data?.confidence || 0),
   };
@@ -206,4 +207,10 @@ export function extractSerialCandidates(rawText) {
   return Array.from(found.values())
     .sort((a, b) => b.score - a.score)
     .slice(0, 8);
+}
+
+function extractModelCandidate(rawText) {
+  if (!rawText) return '';
+  const m = rawText.match(/(?:^|[\s,;])(?:MODEL(?:\s*NO\.?)?|M\/N|MOD\.?)\s*[:#=\-.]?\s*([A-Za-z0-9][A-Za-z0-9\-_/]{2,24})/i);
+  return m ? cleanCodeToken(m[1]).toUpperCase() : '';
 }

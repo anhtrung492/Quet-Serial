@@ -6,53 +6,44 @@
  * - Full JSON Backup & Restore (with embedded photos)
  */
 
-import { getPhotosByItemId, groupItemsByCustomerAndProduct, saveItemWithPhotos } from './db.js';
+import { getPhotosByItemId, saveItemWithPhotos } from './db.js';
 import { base64ToBlob, blobToBase64, processPhotoBlob } from './image-utils.js';
 import {
   escapeHtml,
   formatDateForFile,
   formatDateTime,
+  methodLabel,
   sanitizeFilename,
   triggerDownload,
 } from './ui.js';
 
-function buildGroupPhotoRelativePath(prodGroup, photo, index) {
-  const safeProduct = sanitizeFilename(prodGroup.productName || prodGroup.serialTokens[0] || 'hang-hoa');
+function buildPhotoRelativePath(item, photo, index) {
+  const safeSerial = sanitizeFilename(item.serial || item.id);
   const num = String(index + 1).padStart(2, '0');
   const tag = photo.type === 'serial' ? 'tem-serial' : 'hang-hoa';
-  const fileName = `${safeProduct}_${num}_${tag}.jpg`;
-  if (prodGroup.customer) {
-    return `${sanitizeFilename(prodGroup.customer)}/${fileName}`;
+  const fileName = `${safeSerial}_${num}_${tag}.jpg`;
+  if (item.orderCode) {
+    return `${sanitizeFilename(item.orderCode)}/${fileName}`;
   }
   return fileName;
 }
 
-async function hydrateProductGroupsWithPhotos(items) {
-  const customerGroups = groupItemsByCustomerAndProduct(items, { sort: 'newest' });
-  const hydratedGroups = [];
-  for (const custGroup of customerGroups) {
-    for (const prodGroup of custGroup.products) {
-      const photoLists = await Promise.all(prodGroup.items.map((it) => getPhotosByItemId(it.id)));
-      const photos = photoLists.flat();
-      hydratedGroups.push({ group: prodGroup, photos });
-    }
-  }
-  return hydratedGroups;
-}
-
-function buildRowsData(hydratedGroups) {
-  return hydratedGroups.map(({ group, photos }, idx) => {
-    const fileNames = photos.map((p, i) => buildGroupPhotoRelativePath(group, p, i));
+function buildRowsData(itemsWithPhotos) {
+  return itemsWithPhotos.map(({ item, photos }, idx) => {
+    const fileNames = photos.map((p, i) => buildPhotoRelativePath(item, p, i));
     return {
       stt: idx + 1,
-      customer: group.customer || '',
-      productName: group.productName || '',
-      serialCount: group.serialTokens.length,
-      combinedSerial: group.combinedSerial || '',
+      orderCode: item.orderCode || '',
+      customer: item.customer || '',
+      serial: item.serial || '',
+      productName: item.productName || '',
+      model: item.model || '',
+      notes: item.notes || '',
+      scanMethod: methodLabel(item.scanMethod),
       photoCount: photos.length,
       photoFiles: fileNames.join('; '),
-      driveUrl: group.syncStatus?.driveUrl || '',
-      createdAt: formatDateTime(group.latestAt),
+      driveUrl: item.syncStatus?.driveUrl || '',
+      createdAt: formatDateTime(item.createdAt),
     };
   });
 }
@@ -76,24 +67,30 @@ function buildExcelBuffer(rowsData) {
 
   const headers = [
     'STT',
-    'Tên khách hàng',
+    'Mã đơn hàng',
+    'Khách hàng',
+    'Số Serial',
     'Tên hàng hóa',
-    'Số lượng Serial',
-    'Serial tổng',
+    'Model / Mã SP',
+    'Ghi chú',
+    'Cách nhập',
     'Số ảnh',
     'Tên file ảnh',
     'Link Drive',
-    'Thời gian',
+    'Thời gian lưu',
   ];
 
   const aoa = [
     headers,
     ...rowsData.map((r) => [
       r.stt,
+      r.orderCode,
       r.customer,
+      r.serial,
       r.productName,
-      r.serialCount,
-      r.combinedSerial,
+      r.model,
+      r.notes,
+      r.scanMethod,
       r.photoCount,
       r.photoFiles,
       r.driveUrl,
@@ -103,21 +100,26 @@ function buildExcelBuffer(rowsData) {
 
   const ws = window.XLSX.utils.aoa_to_sheet(aoa);
 
-  // Force Serial tổng (col 4) to Text so leading zeros stay intact
+  // Force OrderCode (col 1), Serial (col 3), and Model (col 5) to Text so leading zeros stay intact
   for (let row = 1; row <= rowsData.length; row++) {
-    const addr = window.XLSX.utils.encode_cell({ r: row, c: 4 });
-    if (ws[addr]) {
-      ws[addr].t = 's';
-      ws[addr].z = '@';
+    for (const colIdx of [1, 3, 5]) {
+      const addr = window.XLSX.utils.encode_cell({ r: row, c: colIdx });
+      if (ws[addr]) {
+        ws[addr].t = 's';
+        ws[addr].z = '@';
+      }
     }
   }
 
   ws['!cols'] = [
     { wch: 6 },
+    { wch: 18 },
+    { wch: 20 },
     { wch: 24 },
+    { wch: 24 },
+    { wch: 16 },
     { wch: 26 },
     { wch: 14 },
-    { wch: 42 },
     { wch: 8 },
     { wch: 36 },
     { wch: 32 },
@@ -140,14 +142,17 @@ function csvEscape(value) {
 function buildCsvString(rowsData) {
   const headers = [
     'STT',
-    'Tên khách hàng',
+    'Mã đơn hàng',
+    'Khách hàng',
+    'Số Serial',
     'Tên hàng hóa',
-    'Số lượng Serial',
-    'Serial tổng',
+    'Model / Mã SP',
+    'Ghi chú',
+    'Cách nhập',
     'Số ảnh',
     'Tên file ảnh',
     'Link Drive',
-    'Thời gian',
+    'Thời gian lưu',
   ];
 
   const lines = [headers.map(csvEscape).join(',')];
@@ -155,10 +160,13 @@ function buildCsvString(rowsData) {
     lines.push(
       [
         r.stt,
+        r.orderCode,
         r.customer,
+        r.serial,
         r.productName,
-        r.serialCount,
-        r.combinedSerial,
+        r.model,
+        r.notes,
+        r.scanMethod,
         r.photoCount,
         r.photoFiles,
         r.driveUrl,
@@ -171,14 +179,14 @@ function buildCsvString(rowsData) {
   return '\uFEFF' + lines.join('\r\n');
 }
 
-function buildHtmlReport(hydratedGroups) {
+function buildHtmlReport(itemsWithPhotos) {
   const generatedAt = formatDateTime(Date.now());
-  const rowsHtml = hydratedGroups
-    .map(({ group, photos }, idx) => {
+  const rowsHtml = itemsWithPhotos
+    .map(({ item, photos }, idx) => {
       const photosHtml = photos.length
         ? photos
             .map((p, i) => {
-              const relPath = buildGroupPhotoRelativePath(group, p, i);
+              const relPath = buildPhotoRelativePath(item, p, i);
               const hrefPath = relPath.split('/').map(encodeURIComponent).join('/');
               const label = p.type === 'serial' ? 'Tem Serial' : 'Hàng hóa';
               return `<a href="./photos/${hrefPath}" target="_blank" class="thumb-link">
@@ -191,11 +199,12 @@ function buildHtmlReport(hydratedGroups) {
 
       return `<tr>
         <td>${idx + 1}</td>
-        <td><strong>${escapeHtml(group.customer || '—')}</strong></td>
-        <td>${escapeHtml(group.productName || '—')}</td>
-        <td class="mono"><strong>${escapeHtml(group.combinedSerial)}</strong></td>
-        <td>${group.serialTokens.length}</td>
-        <td>${escapeHtml(formatDateTime(group.latestAt))}</td>
+        <td class="mono"><strong>${escapeHtml(item.orderCode || '—')}</strong><br><span class="muted">${escapeHtml(item.customer || '')}</span></td>
+        <td class="mono"><strong>${escapeHtml(item.serial)}</strong></td>
+        <td>${escapeHtml(item.productName || '—')}</td>
+        <td class="mono">${escapeHtml(item.model || '—')}</td>
+        <td>${escapeHtml(item.notes || '—')}</td>
+        <td>${escapeHtml(formatDateTime(item.createdAt))}</td>
         <td><div class="thumbs">${photosHtml}</div></td>
       </tr>`;
     })
@@ -205,7 +214,7 @@ function buildHtmlReport(hydratedGroups) {
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <title>Báo cáo Quét Serial &amp; Hình ảnh</title>
+  <title>Báo cáo xuất kho Serial &amp; Hình ảnh</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 24px; color: #0F172A; background: #F8FAFC; }
     h1 { margin: 0 0 4px; font-size: 22px; }
@@ -213,7 +222,7 @@ function buildHtmlReport(hydratedGroups) {
     table { width: 100%; border-collapse: collapse; background: #FFF; box-shadow: 0 1px 4px rgba(0,0,0,.08); border-radius: 10px; overflow: hidden; }
     th, td { padding: 10px 12px; border-bottom: 1px solid #E2E8F0; text-align: left; vertical-align: top; font-size: 13.5px; }
     th { background: #1E293B; color: #FFF; font-weight: 600; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; word-break: break-all; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
     .muted { color: #64748B; font-size: 12px; }
     .thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
     .thumb-link { display: inline-flex; flex-direction: column; align-items: center; text-decoration: none; color: #334155; font-size: 11px; border: 1px solid #E2E8F0; border-radius: 6px; overflow: hidden; background: #F8FAFC; }
@@ -223,16 +232,17 @@ function buildHtmlReport(hydratedGroups) {
   </style>
 </head>
 <body>
-  <h1>Báo cáo Danh sách Serial &amp; Hình ảnh Hàng hóa</h1>
-  <div class="sub">Xuất từ Quét Serial • Thời gian: ${escapeHtml(generatedAt)} • Tổng cộng: ${hydratedGroups.length} nhóm hàng hóa</div>
+  <h1>Báo cáo Xuất Kho — Danh sách Serial &amp; Hình ảnh Hàng hóa</h1>
+  <div class="sub">Xuất từ SerialSnap • Thời gian: ${escapeHtml(generatedAt)} • Tổng cộng: ${itemsWithPhotos.length} mặt hàng</div>
   <table>
     <thead>
       <tr>
         <th>STT</th>
-        <th>Tên khách hàng</th>
+        <th>Đơn hàng / Khách</th>
+        <th>Số Serial</th>
         <th>Tên hàng hóa</th>
-        <th>Serial tổng</th>
-        <th>SL</th>
+        <th>Model</th>
+        <th>Ghi chú</th>
         <th>Thời gian</th>
         <th>Hình ảnh</th>
       </tr>
@@ -245,22 +255,22 @@ function buildHtmlReport(hydratedGroups) {
 
 export async function exportToExcel(items) {
   if (!items.length) throw new Error('Không có dữ liệu để xuất.');
-  const hydrated = await hydrateProductGroupsWithPhotos(items);
+  const hydrated = await hydrateItemsWithPhotos(items);
   const rowsData = buildRowsData(hydrated);
   const buf = buildExcelBuffer(rowsData);
   const blob = new Blob([buf], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  triggerDownload(blob, `QuetSerial_${formatDateForFile()}.xlsx`);
+  triggerDownload(blob, `SerialSnap_${formatDateForFile()}.xlsx`);
 }
 
 export async function exportToCsv(items) {
   if (!items.length) throw new Error('Không có dữ liệu để xuất.');
-  const hydrated = await hydrateProductGroupsWithPhotos(items);
+  const hydrated = await hydrateItemsWithPhotos(items);
   const rowsData = buildRowsData(hydrated);
   const csv = buildCsvString(rowsData);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  triggerDownload(blob, `QuetSerial_${formatDateForFile()}.csv`);
+  triggerDownload(blob, `SerialSnap_${formatDateForFile()}.csv`);
 }
 
 export async function exportToZip(items, onProgress) {
@@ -274,7 +284,7 @@ export async function exportToZip(items, onProgress) {
   };
 
   report('Đang đọc dữ liệu và ảnh...', 15);
-  const hydrated = await hydrateProductGroupsWithPhotos(items);
+  const hydrated = await hydrateItemsWithPhotos(items);
   const rowsData = buildRowsData(hydrated);
 
   const zip = new window.JSZip();
@@ -295,10 +305,11 @@ export async function exportToZip(items, onProgress) {
   let added = 0;
   const totalPhotos = hydrated.reduce((sum, x) => sum + x.photos.length, 0);
 
-  for (const { group, photos } of hydrated) {
+  for (const { item, photos } of hydrated) {
     for (let i = 0; i < photos.length; i++) {
       const photo = photos[i];
-      let relPath = buildGroupPhotoRelativePath(group, photo, i);
+      let relPath = buildPhotoRelativePath(item, photo, i);
+      // Avoid filename collision if duplicate serials exist
       const count = usedNames.get(relPath) || 0;
       usedNames.set(relPath, count + 1);
       if (count > 0) {
@@ -324,7 +335,7 @@ export async function exportToZip(items, onProgress) {
   );
 
   report('Hoàn tất!', 100);
-  triggerDownload(zipBlob, `QuetSerial_Full_${formatDateForFile()}.zip`);
+  triggerDownload(zipBlob, `SerialSnap_Full_${formatDateForFile()}.zip`);
 }
 
 /**
@@ -364,7 +375,7 @@ export async function exportJsonBackup(items, onProgress) {
   }
 
   const backupObj = {
-    app: 'QuetSerial',
+    app: 'SerialSnap',
     version: 1,
     exportedAt: new Date().toISOString(),
     records: serialized,
@@ -372,11 +383,11 @@ export async function exportJsonBackup(items, onProgress) {
 
   const blob = new Blob([JSON.stringify(backupObj)], { type: 'application/json' });
   report('Hoàn tất!', 100);
-  triggerDownload(blob, `QuetSerial_Backup_${formatDateForFile()}.json`);
+  triggerDownload(blob, `SerialSnap_Backup_${formatDateForFile()}.json`);
 }
 
 /**
- * Imports items and photos from a Quét Serial (or legacy SerialSnap) JSON backup file.
+ * Imports items and photos from a SerialSnap JSON backup file.
  */
 export async function importJsonBackup(file) {
   const text = await file.text();
@@ -387,12 +398,8 @@ export async function importJsonBackup(file) {
     throw new Error('File sao lưu JSON không hợp lệ.');
   }
 
-  if (
-    !parsed ||
-    (parsed.app !== 'QuetSerial' && parsed.app !== 'SerialSnap') ||
-    !Array.isArray(parsed.records)
-  ) {
-    throw new Error('File không đúng định dạng sao lưu của Quét Serial.');
+  if (!parsed || parsed.app !== 'SerialSnap' || !Array.isArray(parsed.records)) {
+    throw new Error('File không đúng định dạng sao lưu của SerialSnap.');
   }
 
   let importedCount = 0;

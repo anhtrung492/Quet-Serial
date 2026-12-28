@@ -156,11 +156,18 @@
                 </button>
               </div>
 
+              <!-- Red Laser Aiming Line (visible in Narrow Laser 1-line mode) -->
+              <div id="barcode-laser-line" class="barcode-laser-overlay hidden" aria-hidden="true">
+                <div class="laser-beam"></div>
+                <span class="laser-hint">Đưa tia đỏ cắt ngang đúng 1 mã Serial</span>
+              </div>
+
               <!-- Active HUD controls -->
               <div id="barcode-hud" class="camera-hud hidden">
                 <div class="camera-hud-top">
                   <span class="live-badge" id="barcode-live-badge"><span class="live-dot"></span> <span id="barcode-live-text">Đang quét mã...</span></span>
                   <div class="camera-hud-actions">
+                    <button type="button" id="btn-barcode-zoom" class="hud-btn hud-btn-zoom hidden" title="Phóng to camera" aria-label="Zoom camera">1x</button>
                     <button type="button" id="btn-barcode-torch" class="hud-btn hidden" title="Bật/tắt đèn pin" aria-label="Đèn pin">
                       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                     </button>
@@ -171,6 +178,23 @@
                       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                     </button>
                   </div>
+                </div>
+
+                <!-- Brief floating notice when a non-matching barcode is filtered out -->
+                <div id="barcode-filter-notice" class="barcode-filter-notice hidden"></div>
+
+                <!-- Aim & Confirm Pick HUD (for labels with multiple close barcodes) -->
+                <div id="aim-confirm-bar" class="aim-confirm-bar hidden">
+                  <div class="aim-confirm-top">
+                    <div class="aim-code-wrap">
+                      <span class="aim-code-label">Đang nhắm:</span>
+                      <strong id="aim-current-code" class="aim-code-value">Chưa bắt được mã...</strong>
+                    </div>
+                    <button type="button" id="btn-aim-confirm-pick" class="hud-pill-btn hud-pill-green" disabled>
+                      ✓ Chốt mã
+                    </button>
+                  </div>
+                  <div id="aim-seen-chips" class="aim-seen-chips hidden"></div>
                 </div>
 
                 <!-- Continuous scan quick-action HUD bar (bottom of live barcode viewfinder) -->
@@ -191,9 +215,17 @@
 
             <!-- Secondary barcode action bar -->
             <div class="camera-footer-bar camera-footer-wrap">
+              <label class="mini-switch mini-switch-laser" title="Thu hẹp khung quét thành khe laser 1 dòng giúp không quét nhầm mã nằm sát bên">
+                <input type="checkbox" id="quick-narrow-laser" checked>
+                <span>Khe Laser</span>
+              </label>
               <label class="mini-switch mini-switch-highlight" title="Quét xong tự lưu ngay và giữ camera mở để quét món tiếp theo">
                 <input type="checkbox" id="quick-continuous-scan">
                 <span>Quét liên tục</span>
+              </label>
+              <label class="mini-switch" title="Hiện mã đang nhắm trước rồi bấm Chốt mã (hoặc chạm chọn 1 trong nhiều mã)">
+                <input type="checkbox" id="quick-aim-confirm">
+                <span>Nhắm &amp; Chốt</span>
               </label>
               <label class="mini-switch" title="Tự chụp ảnh tem khi quét thành công">
                 <input type="checkbox" id="quick-auto-snap" checked>
@@ -203,6 +235,52 @@
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                 <span>Từ ảnh</span>
               </button>
+            </div>
+          </div>
+
+          <!-- Smart Multi-Barcode Filter Card (collapsible) -->
+          <div id="barcode-filter-card" class="card filter-rule-card collapsed">
+            <div class="filter-rule-head" id="btn-toggle-barcode-filter" role="button" tabindex="0">
+              <div class="filter-rule-title">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+                <strong>Bộ lọc chống quét nhầm mã</strong>
+              </div>
+              <div class="filter-rule-right">
+                <span id="filter-active-badge" class="count-pill">Tắt</span>
+                <svg class="filter-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+              </div>
+            </div>
+
+            <div class="filter-rule-body">
+              <div class="filter-toggle-row">
+                <label class="mini-switch">
+                  <input type="checkbox" id="filter-1d-only">
+                  <span>Chỉ quét 1D Serial (Bỏ QR &amp; EAN)</span>
+                </label>
+                <label class="mini-switch">
+                  <input type="checkbox" id="filter-ignore-hyphen">
+                  <span>Bỏ mã có dấu gạch (-)</span>
+                </label>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="filter-prefix-include" class="form-label">Chỉ nhận bắt đầu bằng</label>
+                  <input type="text" id="filter-prefix-include" class="form-input mono-input-plain" placeholder="VD: W26, WT" autocapitalize="characters" spellcheck="false">
+                </div>
+                <div class="form-group">
+                  <label for="filter-prefix-exclude" class="form-label">Bỏ qua bắt đầu bằng</label>
+                  <input type="text" id="filter-prefix-exclude" class="form-input mono-input-plain" placeholder="VD: BOX, TYW" autocapitalize="characters" spellcheck="false">
+                </div>
+              </div>
+
+              <div class="filter-bottom-row">
+                <div class="filter-minlen-wrap">
+                  <label for="filter-min-length" class="form-label">Độ dài tối thiểu:</label>
+                  <input type="number" id="filter-min-length" class="form-input filter-minlen-input" min="0" max="40" placeholder="0" inputmode="numeric">
+                </div>
+                <button type="button" id="btn-reset-barcode-filter" class="btn-xs">Xóa bộ lọc</button>
+              </div>
             </div>
           </div>
         </div>

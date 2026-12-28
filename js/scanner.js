@@ -1,597 +1,110 @@
 /**
- * High-Speed Live Barcode & QR Scanner + Live OCR Camera Controller.
- *
- * 3-Tier Fast Barcode Engine:
- *  1. Native window.BarcodeDetector (hardware-accelerated ML Kit / Vision, ~5-10ms/frame)
- *  2. barcode-detector@3 ponyfill (ZXing-C++ WebAssembly, ~15-25ms/frame on iOS/Desktop)
- *  3. html5-qrcode fallback (only if both native & WASM are unavailable)
- *
- * Uses direct HD getUserMedia + continuous autofocus + zoom + ROI cropping for instant 1D/2D recognition.
+ * Live Barcode & QR Scanner powered by html5-qrcode + live OCR camera controller.
+ * Supports Narrow Laser Slit mode (for stacked multi-barcode labels),
+ * 1D-Serial-only format mode (ignoring QR/EAN/UPC), and hardware camera Zoom.
  */
-
-const BARCODE_PONYFILL_CDN = 'https://cdn.jsdelivr.net/npm/barcode-detector@3/dist/es/ponyfill.min.js';
-
-const PREFERRED_FORMATS = [
-  'code_128',
-  'code_39',
-  'code_93',
-  'ean_13',
-  'ean_8',
-  'upc_a',
-  'upc_e',
-  'itf',
-  'codabar',
-  'qr_code',
-  'data_matrix',
-  'pdf417',
-  'aztec',
-];
-
-let enginePromise = null;
-
-/**
- * Resolves and caches the fastest available BarcodeDetector engine:
- *  - Native BarcodeDetector (if supported with 1D + QR formats)
- *  - ZXing-C++ WebAssembly ponyfill (preloaded & cached by Service Worker)
- */
-async function resolveBarcodeEngine() {
-  if (enginePromise) return enginePromise;
-
-  enginePromise = (async () => {
-    // Tier 1: Native browser BarcodeDetector (Android Chrome ML Kit, macOS Vision)
-    if (typeof window.BarcodeDetector === 'function') {
-      try {
-        const supported = await window.BarcodeDetector.getSupportedFormats();
-        if (Array.isArray(supported) && supported.includes('code_128') && supported.includes('qr_code')) {
-          const formats = PREFERRED_FORMATS.filter((f) => supported.includes(f));
-          const detector = new window.BarcodeDetector({ formats });
-          return { type: 'native', detector, formats };
-        }
-      } catch {
-        // Fall through to WASM ponyfill
-      }
-    }
-
-    // Tier 2: ZXing-C++ WebAssembly ponyfill (works blazing fast on iOS Safari, Firefox, Windows Chrome)
-    try {
-      const mod = await import(BARCODE_PONYFILL_CDN);
-      if (typeof mod.prepareZXingModule === 'function') {
-        const prepOpts = { fireImmediately: true };
-        if (mod.ZXING_WASM_VERSION) {
-          prepOpts.overrides = {
-            locateFile: (path, prefix) => {
-              if (path.endsWith('.wasm')) {
-                return `https://cdn.jsdelivr.net/npm/zxing-wasm@${mod.ZXING_WASM_VERSION}/dist/reader/${path}`;
-              }
-              return prefix + path;
-            },
-          };
-        }
-        try {
-          await mod.prepareZXingModule(prepOpts);
-        } catch {
-          // Will retry lazily inside detect()
-        }
-      }
-
-      const DetectorClass = mod.BarcodeDetector;
-      if (typeof DetectorClass === 'function') {
-        const supported = await DetectorClass.getSupportedFormats();
-        const formats = Array.isArray(supported) && supported.length
-          ? PREFERRED_FORMATS.filter((f) => supported.includes(f))
-          : PREFERRED_FORMATS;
-        const detector = new DetectorClass({ formats: formats.length ? formats : undefined });
-        return { type: 'wasm', detector, formats };
-      }
-    } catch {
-      // Fall through to html5-qrcode fallback
-    }
-
-    return null;
-  })().catch(() => {
-    enginePromise = null;
-    return null;
-  });
-
-  return enginePromise;
-}
-
-/**
- * Warms up the fast barcode detector (and preloads WASM if needed) in the background
- * so the first camera scan starts with zero delay.
- */
-export function preloadBarcodeEngine() {
-  resolveBarcodeEngine().catch(() => {
-    // Non-fatal preload failure
-  });
-}
-
-function pickBestBarcode(barcodes, refWidth, refHeight) {
-  if (!Array.isArray(barcodes) || barcodes.length === 0) return null;
-  const valid = barcodes.filter((b) => b && typeof b.rawValue === 'string' && b.rawValue.trim());
-  if (valid.length === 0) return null;
-  if (valid.length === 1) return valid[0];
-
-  // Prefer the barcode closest to the center of the viewfinder/ROI
-  const cx = refWidth / 2;
-  const cy = refHeight / 2;
-  let best = valid[0];
-  let bestDist = Infinity;
-
-  for (const item of valid) {
-    const bb = item.boundingBox;
-    if (!bb) continue;
-    const bx = bb.x + bb.width / 2;
-    const by = bb.y + bb.height / 2;
-    const dist = Math.hypot(bx - cx, by - cy);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = item;
-    }
-  }
-  return best;
-}
-
-async function applyOptimalTrackConstraints(track) {
-  if (!track || typeof track.getCapabilities !== 'function') return;
-  try {
-    const caps = track.getCapabilities();
-    const adv = {};
-    if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-      adv.focusMode = 'continuous';
-    }
-    if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
-      adv.exposureMode = 'continuous';
-    }
-    if (Array.isArray(caps.whiteBalanceMode) && caps.whiteBalanceMode.includes('continuous')) {
-      adv.whiteBalanceMode = 'continuous';
-    }
-    if (Object.keys(adv).length > 0) {
-      await track.applyConstraints({ advanced: [adv] });
-    }
-  } catch {
-    // Ignore unsupported advanced camera constraints
-  }
-}
 
 export class BarcodeScannerController {
-  constructor(fallbackElementId = 'barcode-reader', videoElementId = 'barcode-video', guideBoxId = 'barcode-guide-box') {
-    this.elementId = fallbackElementId;
-    this.videoElementId = videoElementId;
-    this.guideBoxId = guideBoxId;
-
-    this.stream = null;
+  constructor(elementId) {
+    this.elementId = elementId;
     this.html5QrCode = null;
-    this.usingFallback = false;
-    this.engineType = 'none';
-
     this.isRunning = false;
     this.facingMode = 'environment';
     this.torchOn = false;
-
-    // Zoom state
+    this.zoomLevel = 1;
     this.zoomRange = null; // { min, max, step }
-    this.zoomSteps = [1];
-    this.zoomStepIndex = 0;
-
-    // Detection loop state
-    this._sessionId = 0;
-    this._rafId = null;
-    this._isDecoding = false;
-    this._handlingDetection = false;
-    this._lastDecodeAt = 0;
-    this._frameCounter = 0;
-    this._onDetected = null;
-
-    // Reusable offscreen canvas for ROI cropping (zero GC churn)
-    this._roiCanvas = document.createElement('canvas');
-    this._roiCtx = this._roiCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
-
     this.lastScanText = '';
     this.lastScanTime = 0;
+    this.currentOptions = {};
   }
 
-  getDirectVideoEl() {
-    return document.getElementById(this.videoElementId);
-  }
+  _buildFormats(serial1dOnly = false) {
+    const F = window.Html5QrcodeSupportedFormats;
+    if (!F) return undefined;
 
-  getVideoElement() {
-    if (!this.usingFallback) {
-      const direct = this.getDirectVideoEl();
-      if (direct && direct.srcObject) return direct;
+    const serial1dFormats = [
+      F.CODE_128,
+      F.CODE_39,
+      F.CODE_93,
+      F.ITF,
+      F.CODABAR,
+    ].filter((f) => f !== undefined);
+
+    if (serial1dOnly) {
+      return serial1dFormats;
     }
-    const host = document.getElementById(this.elementId);
-    return host ? host.querySelector('video') : null;
+
+    return [
+      ...serial1dFormats,
+      F.EAN_13,
+      F.EAN_8,
+      F.UPC_A,
+      F.UPC_E,
+      F.QR_CODE,
+      F.DATA_MATRIX,
+      F.PDF_417,
+      F.AZTEC,
+    ].filter((f) => f !== undefined);
   }
 
-  async start(onDetected) {
+  async start(onDetected, options = {}) {
     if (this.isRunning) {
-      return {
-        torchSupported: this.checkTorchSupported(),
-        zoomSupported: this.zoomSteps.length > 1,
-        zoomLabel: this.getZoomLabel(),
-        engine: this.engineType,
-        usingFallback: this.usingFallback,
-      };
+      await this.stop();
+    }
+
+    if (!window.Html5Qrcode) {
+      throw new Error('Thư viện quét mã đang tải, vui lòng thử lại sau vài giây.');
     }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('Trình duyệt không hỗ trợ camera trực tiếp hoặc chưa chạy qua HTTPS.');
     }
 
-    this._onDetected = onDetected;
-    this._sessionId++;
-    const sessionId = this._sessionId;
-    this.torchOn = false;
-    this.lastScanText = '';
-    this.lastScanTime = 0;
-    this._frameCounter = 0;
-    this._isDecoding = false;
-    this._handlingDetection = false;
+    const {
+      narrowLaser = true,
+      serial1dOnly = false,
+      debounceMs = 1800,
+    } = options;
+    this.currentOptions = { narrowLaser, serial1dOnly, debounceMs };
 
-    // Start camera stream & barcode engine in parallel inside user gesture for instant startup (especially on iOS Safari)
-    const videoEl = this.getDirectVideoEl();
-    if (videoEl) {
-      const engineTask = resolveBarcodeEngine();
-      const streamTask = this._acquireCameraStream();
-      const [engine, stream] = await Promise.all([engineTask, streamTask]);
-
-      if (sessionId !== this._sessionId) {
-        if (stream) stream.getTracks().forEach((t) => t.stop());
-        return {
-          torchSupported: false,
-          zoomSupported: false,
-          zoomLabel: '1x',
-          engine: 'none',
-          usingFallback: false,
-        };
-      }
-
-      if (engine && stream) {
-        await this._attachDirectStream(videoEl, stream, engine, sessionId);
-        return {
-          torchSupported: this.checkTorchSupported(),
-          zoomSupported: this.zoomSteps.length > 1,
-          zoomLabel: this.getZoomLabel(),
-          engine: this.engineType,
-          usingFallback: false,
-        };
-      }
-
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
-      }
-    }
-
-    // Tier 3 Fallback: html5-qrcode (only when neither native nor WASM is available)
-    await this._startHtml5Fallback(onDetected);
-    return {
-      torchSupported: this.checkTorchSupported(),
-      zoomSupported: false,
-      zoomLabel: '1x',
-      engine: 'html5-qrcode',
-      usingFallback: true,
-    };
-  }
-
-  async _acquireCameraStream() {
-    const constraintTiers = [
-      {
-        video: {
-          facingMode: { ideal: this.facingMode },
-          width: { ideal: 1920, min: 1280 },
-          height: { ideal: 1080, min: 720 },
-          frameRate: { ideal: 30 },
-        },
-        audio: false,
-      },
-      {
-        video: {
-          facingMode: { ideal: this.facingMode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      },
-      {
-        video: { facingMode: this.facingMode },
-        audio: false,
-      },
-    ];
-
-    let lastErr = null;
-    for (const constraints of constraintTiers) {
-      try {
-        return await navigator.mediaDevices.getUserMedia(constraints);
-      } catch (err) {
-        lastErr = err;
-      }
-    }
-    throw lastErr || new Error('Không thể truy cập camera. Vui lòng cấp quyền camera.');
-  }
-
-  async _attachDirectStream(videoEl, stream, engine, sessionId) {
-    this.stream = stream;
-    this.usingFallback = false;
-    this.engineType = engine.type;
-    this._detector = engine.detector;
-
-    const track = stream.getVideoTracks()[0];
-    await applyOptimalTrackConstraints(track);
-    this._initZoomCapabilities(track);
-
-    videoEl.srcObject = stream;
-    await videoEl.play();
-
-    this.isRunning = true;
-    this._scheduleLoop(sessionId);
-  }
-
-  _initZoomCapabilities(track) {
-    this.zoomRange = null;
-    this.zoomSteps = [1];
-    this.zoomStepIndex = 0;
-
-    try {
-      const caps = track?.getCapabilities?.();
-      if (caps?.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
-        const min = caps.zoom.min;
-        const max = caps.zoom.max;
-        if (max >= min + 0.5) {
-          this.zoomRange = { min, max, step: caps.zoom.step || 0.1 };
-          const candidates = [Math.max(min, 1), 1.5, 2, 2.5].filter((z) => z >= min && z <= max);
-          const unique = [];
-          for (const z of candidates) {
-            const rounded = Math.round(z * 10) / 10;
-            if (!unique.some((u) => Math.abs(u - rounded) < 0.2)) {
-              unique.push(rounded);
-            }
-          }
-          if (unique.length > 1) {
-            this.zoomSteps = unique.slice(0, 3);
-            this.zoomStepIndex = 0;
-          }
-        }
-      }
-    } catch {
-      // Zoom unsupported
-    }
-  }
-
-  getZoomLabel() {
-    const z = this.zoomSteps[this.zoomStepIndex] || 1;
-    return `${Number.isInteger(z) ? z : z.toFixed(1)}x`;
-  }
-
-  async cycleZoom() {
-    if (!this.isRunning || this.usingFallback || this.zoomSteps.length <= 1) {
-      return { zoom: 1, label: '1x' };
-    }
-    const track = this.stream?.getVideoTracks?.()?.[0];
-    if (!track) return { zoom: 1, label: '1x' };
-
-    const nextIdx = (this.zoomStepIndex + 1) % this.zoomSteps.length;
-    const nextZoom = this.zoomSteps[nextIdx];
-    try {
-      await track.applyConstraints({ advanced: [{ zoom: nextZoom }] });
-      this.zoomStepIndex = nextIdx;
-    } catch {
-      // Ignore zoom constraint errors
-    }
-    return { zoom: this.zoomSteps[this.zoomStepIndex], label: this.getZoomLabel() };
-  }
-
-  async refocus() {
-    if (!this.isRunning || this.usingFallback) return false;
-    const track = this.stream?.getVideoTracks?.()?.[0];
-    if (!track || typeof track.getCapabilities !== 'function') return false;
-    try {
-      const caps = track.getCapabilities();
-      if (Array.isArray(caps.focusMode)) {
-        if (caps.focusMode.includes('single-shot')) {
-          await track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
-          setTimeout(() => {
-            if (this.isRunning && caps.focusMode.includes('continuous')) {
-              track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-            }
-          }, 500);
-          return true;
-        }
-        if (caps.focusMode.includes('continuous')) {
-          await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
-          return true;
-        }
-      }
-    } catch {
-      // Ignore focus errors
-    }
-    return false;
-  }
-
-  _scheduleLoop(sessionId) {
-    const tick = (now) => {
-      if (!this.isRunning || sessionId !== this._sessionId) return;
-      this._rafId = requestAnimationFrame(tick);
-
-      if (this._isDecoding || this._handlingDetection) return;
-      const minInterval = this.engineType === 'native' ? 35 : 55;
-      if (now - this._lastDecodeAt < minInterval) return;
-
-      const videoEl = this.getDirectVideoEl();
-      if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) return;
-
-      this._lastDecodeAt = now;
-      this._isDecoding = true;
-      this._frameCounter++;
-
-      this._decodeFrame(videoEl, sessionId)
-        .catch(() => {
-          // Ignore individual frame decode errors
-        })
-        .finally(() => {
-          this._isDecoding = false;
-        });
-    };
-
-    this._rafId = requestAnimationFrame(tick);
-  }
-
-  _prepareRoiCanvas(videoEl) {
-    const vw = videoEl.videoWidth;
-    const vh = videoEl.videoHeight;
-    const guideBoxEl = document.getElementById(this.guideBoxId);
-    if (!guideBoxEl) return null;
-
-    const vRect = videoEl.getBoundingClientRect();
-    const gRect = guideBoxEl.getBoundingClientRect();
-    if (vRect.width <= 0 || vRect.height <= 0 || gRect.width <= 0 || gRect.height <= 0) {
-      return null;
-    }
-
-    // Exact object-fit: cover mapping from visible guide box to source video pixels (ZERO padding outside box!)
-    const videoAspect = vw / vh;
-    const boxAspect = vRect.width / vRect.height;
-
-    let renderW, renderH, offsetX, offsetY;
-    if (videoAspect > boxAspect) {
-      renderH = vRect.height;
-      renderW = renderH * videoAspect;
-      offsetX = (renderW - vRect.width) / 2;
-      offsetY = 0;
-    } else {
-      renderW = vRect.width;
-      renderH = renderW / videoAspect;
-      offsetX = 0;
-      offsetY = (renderH - vRect.height) / 2;
-    }
-
-    const relX = (gRect.left - vRect.left + offsetX) / renderW;
-    const relY = (gRect.top - vRect.top + offsetY) / renderH;
-    const relW = gRect.width / renderW;
-    const relH = gRect.height / renderH;
-
-    const sx = Math.max(0, Math.round(relX * vw));
-    const sy = Math.max(0, Math.round(relY * vh));
-    const sx2 = Math.min(vw, Math.round((relX + relW) * vw));
-    const sy2 = Math.min(vh, Math.round((relY + relH) * vh));
-    const sw = sx2 - sx;
-    const sh = sy2 - sy;
-
-    if (sw < 30 || sh < 20) return null;
-
-    // Keep razor-sharp barcode bars while capping max width for fast native & WASM decoding
-    const maxW = this.engineType === 'native' ? 1080 : 960;
-    const scale = Math.min(1, maxW / sw);
-    const dw = Math.max(1, Math.round(sw * scale));
-    const dh = Math.max(1, Math.round(sh * scale));
-
-    if (this._roiCanvas.width !== dw || this._roiCanvas.height !== dh) {
-      this._roiCanvas.width = dw;
-      this._roiCanvas.height = dh;
-    }
-    this._roiCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, dw, dh);
-    return this._roiCanvas;
-  }
-
-  async _decodeFrame(videoEl, sessionId) {
-    if (!this._detector || !this.isRunning || sessionId !== this._sessionId) return;
-
-    // Strictly scan ONLY the cropped pixels inside the visible scan box (#barcode-guide-box)
-    const roi = this._prepareRoiCanvas(videoEl);
-    if (!roi) return;
-
-    const barcodes = await this._detector.detect(roi);
-    if (!this.isRunning || sessionId !== this._sessionId) return;
-
-    // Also verify boundingBox (if present) has its center inside the ROI bounds
-    const inBounds = (barcodes || []).filter((b) => {
-      if (!b?.boundingBox) return true;
-      const cx = b.boundingBox.x + b.boundingBox.width / 2;
-      const cy = b.boundingBox.y + b.boundingBox.height / 2;
-      return cx >= 0 && cx <= roi.width && cy >= 0 && cy <= roi.height;
+    // Recreate Html5Qrcode instance so updated formatsToSupport always take effect
+    const formats = this._buildFormats(serial1dOnly);
+    this.html5QrCode = new window.Html5Qrcode(this.elementId, {
+      formatsToSupport: formats,
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+      verbose: false,
     });
 
-    const best = pickBestBarcode(inBounds, roi.width, roi.height);
-    if (!best) return;
-
-    const decodedText = String(best.rawValue || '').trim();
-    if (!decodedText) return;
-
-    const now = Date.now();
-    // Instant detection for different codes; 1.8s debounce for identical consecutive code
-    if (decodedText === this.lastScanText && now - this.lastScanTime < 1800) {
-      return;
-    }
-
-    this.lastScanText = decodedText;
-    this.lastScanTime = now;
-    this._flashGuideBox();
-
-    if (typeof this._onDetected === 'function') {
-      this._handlingDetection = true;
-      try {
-        await this._onDetected(decodedText, best);
-      } finally {
-        this._handlingDetection = false;
-      }
-    }
-  }
-
-  _flashGuideBox() {
-    const box = document.getElementById(this.guideBoxId);
-    if (!box) return;
-    box.classList.add('detected');
-    setTimeout(() => box.classList.remove('detected'), 360);
-  }
-
-  async _startHtml5Fallback(onDetected) {
-    if (!window.Html5Qrcode) {
-      throw new Error('Thư viện quét mã đang tải, vui lòng thử lại sau vài giây.');
-    }
-
-    if (!this.html5QrCode) {
-      const formats = window.Html5QrcodeSupportedFormats
-        ? [
-            window.Html5QrcodeSupportedFormats.CODE_128,
-            window.Html5QrcodeSupportedFormats.CODE_39,
-            window.Html5QrcodeSupportedFormats.CODE_93,
-            window.Html5QrcodeSupportedFormats.EAN_13,
-            window.Html5QrcodeSupportedFormats.EAN_8,
-            window.Html5QrcodeSupportedFormats.UPC_A,
-            window.Html5QrcodeSupportedFormats.UPC_E,
-            window.Html5QrcodeSupportedFormats.ITF,
-            window.Html5QrcodeSupportedFormats.CODABAR,
-            window.Html5QrcodeSupportedFormats.QR_CODE,
-            window.Html5QrcodeSupportedFormats.DATA_MATRIX,
-            window.Html5QrcodeSupportedFormats.PDF_417,
-            window.Html5QrcodeSupportedFormats.AZTEC,
-          ].filter((f) => f !== undefined)
-        : undefined;
-
-      this.html5QrCode = new window.Html5Qrcode(this.elementId, {
-        formatsToSupport: formats,
-        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
-        verbose: false,
-      });
-    }
-
     const config = {
-      fps: 20,
+      fps: 15,
       qrbox: (viewfinderWidth, viewfinderHeight) => {
-        const w = Math.min(Math.round(viewfinderWidth * 0.88), 360);
-        const h = Math.min(Math.round(viewfinderHeight * 0.56), 190);
-        return { width: Math.max(180, w), height: Math.max(110, h) };
+        if (narrowLaser) {
+          // Narrow horizontal laser slit (keeps >= 52px to satisfy html5-qrcode's 50px min)
+          const w = Math.max(200, Math.min(Math.round(viewfinderWidth * 0.88), 350));
+          const h = Math.max(54, Math.min(68, Math.round(viewfinderHeight * 0.24)));
+          return { width: w, height: h };
+        }
+        const w = Math.max(180, Math.min(Math.round(viewfinderWidth * 0.82), 320));
+        const h = Math.max(110, Math.min(Math.round(viewfinderHeight * 0.54), 190));
+        return { width: w, height: h };
       },
       aspectRatio: 1.333,
-      disableFlip: true, // Avoid 2x scan time on normal camera feed
+      disableFlip: false,
     };
+
+    this.torchOn = false;
+    this.zoomLevel = 1;
+    this.zoomRange = null;
+    this.lastScanText = '';
+    this.lastScanTime = 0;
 
     await this.html5QrCode.start(
       { facingMode: this.facingMode },
       config,
       (decodedText, decodedResult) => {
         const now = Date.now();
-        if (decodedText === this.lastScanText && now - this.lastScanTime < 1800) {
+        const waitMs = this.currentOptions.debounceMs ?? 1800;
+        if (decodedText === this.lastScanText && now - this.lastScanTime < waitMs) {
           return;
         }
         this.lastScanText = decodedText;
@@ -599,21 +112,35 @@ export class BarcodeScannerController {
         onDetected(decodedText, decodedResult);
       },
       () => {
-        // Ignore frame-by-frame scan misses
+        // Ignore frame-by-frame misses
       }
     );
 
-    this.usingFallback = true;
-    this.engineType = 'html5-qrcode';
     this.isRunning = true;
+    const torchSupported = this.checkTorchSupported();
+    this.zoomRange = this.detectZoomRange();
+
+    return {
+      torchSupported,
+      zoomSupported: Boolean(this.zoomRange),
+      zoomLevel: this.zoomLevel,
+    };
+  }
+
+  resetDebounce() {
+    this.lastScanText = '';
+    this.lastScanTime = 0;
+  }
+
+  getVideoElement() {
+    const host = document.getElementById(this.elementId);
+    return host ? host.querySelector('video') : null;
   }
 
   checkTorchSupported() {
     try {
-      if (this.usingFallback) {
-        const caps = this.html5QrCode?.getRunningTrackCameraCapabilities?.();
-        if (caps?.torchFeature?.()?.isSupported?.()) return true;
-      }
+      const caps = this.html5QrCode?.getRunningTrackCameraCapabilities?.();
+      if (caps?.torchFeature?.()?.isSupported?.()) return true;
       const track = this.getVideoElement()?.srcObject?.getVideoTracks?.()?.[0];
       const trackCaps = track?.getCapabilities?.();
       return Boolean(trackCaps?.torch);
@@ -622,17 +149,75 @@ export class BarcodeScannerController {
     }
   }
 
+  detectZoomRange() {
+    try {
+      const caps = this.html5QrCode?.getRunningTrackCameraCapabilities?.();
+      const zoomFeat = caps?.zoomFeature?.();
+      if (zoomFeat?.isSupported?.()) {
+        const min = Number(zoomFeat.min()) || 1;
+        const max = Number(zoomFeat.max()) || 1;
+        if (max > min + 0.1) {
+          return { min, max, step: Number(zoomFeat.step()) || 0.1 };
+        }
+      }
+      const track = this.getVideoElement()?.srcObject?.getVideoTracks?.()?.[0];
+      const trackCaps = track?.getCapabilities?.();
+      if (trackCaps?.zoom && trackCaps.zoom.max > trackCaps.zoom.min + 0.1) {
+        return {
+          min: Number(trackCaps.zoom.min) || 1,
+          max: Number(trackCaps.zoom.max) || 1,
+          step: Number(trackCaps.zoom.step) || 0.1,
+        };
+      }
+    } catch {
+      // Ignore zoom capability detection errors
+    }
+    return null;
+  }
+
+  async cycleZoom() {
+    if (!this.isRunning || !this.zoomRange) return this.zoomLevel;
+    const { min, max } = this.zoomRange;
+    const candidates = [1, 1.5, 2, 2.5].filter((z) => z >= min && z <= max);
+    if (!candidates.length) candidates.push(min, max);
+
+    // Find next higher zoom step, or wrap back to first (1x)
+    const next = candidates.find((z) => z > this.zoomLevel + 0.08) ?? candidates[0];
+    return this.setZoom(next);
+  }
+
+  async setZoom(level) {
+    if (!this.isRunning || !this.zoomRange) return this.zoomLevel;
+    const clamped = Math.max(this.zoomRange.min, Math.min(this.zoomRange.max, level));
+    try {
+      const caps = this.html5QrCode?.getRunningTrackCameraCapabilities?.();
+      const zoomFeat = caps?.zoomFeature?.();
+      if (zoomFeat?.isSupported?.()) {
+        await zoomFeat.apply(clamped);
+        this.zoomLevel = clamped;
+        return this.zoomLevel;
+      }
+      const track = this.getVideoElement()?.srcObject?.getVideoTracks?.()?.[0];
+      if (track) {
+        await track.applyConstraints({ advanced: [{ zoom: clamped }] });
+        this.zoomLevel = clamped;
+        return this.zoomLevel;
+      }
+    } catch {
+      // Ignore zoom errors on unsupported devices
+    }
+    return this.zoomLevel;
+  }
+
   async toggleTorch() {
     if (!this.isRunning) return false;
     const nextState = !this.torchOn;
     try {
-      if (this.usingFallback) {
-        const caps = this.html5QrCode?.getRunningTrackCameraCapabilities?.();
-        if (caps?.torchFeature?.()?.isSupported?.()) {
-          await caps.torchFeature().apply(nextState);
-          this.torchOn = nextState;
-          return this.torchOn;
-        }
+      const caps = this.html5QrCode?.getRunningTrackCameraCapabilities?.();
+      if (caps?.torchFeature?.()?.isSupported?.()) {
+        await caps.torchFeature().apply(nextState);
+        this.torchOn = nextState;
+        return this.torchOn;
       }
       const track = this.getVideoElement()?.srcObject?.getVideoTracks?.()?.[0];
       if (track) {
@@ -646,106 +231,34 @@ export class BarcodeScannerController {
     return this.torchOn;
   }
 
-  async switchCamera(onDetected) {
+  async switchCamera(onDetected, options = null) {
     this.facingMode = this.facingMode === 'environment' ? 'user' : 'environment';
+    const opts = options || this.currentOptions;
     await this.stop();
-    return this.start(onDetected);
+    return this.start(onDetected, opts);
   }
 
   async stop() {
-    this._sessionId++;
-    if (this._rafId) {
-      cancelAnimationFrame(this._rafId);
-      this._rafId = null;
+    if (!this.isRunning || !this.html5QrCode) return;
+    try {
+      await this.html5QrCode.stop();
+    } catch {
+      // Ignore stop errors if already stopped
     }
-    this._isDecoding = false;
-    this._handlingDetection = false;
-
-    if (this.stream) {
-      this.stream.getTracks().forEach((t) => t.stop());
-      this.stream = null;
+    try {
+      await this.html5QrCode.clear();
+    } catch {
+      // Ignore clear errors
     }
-
-    const directVideo = this.getDirectVideoEl();
-    if (directVideo) {
-      directVideo.srcObject = null;
-    }
-
-    if (this.usingFallback && this.html5QrCode) {
-      try {
-        await this.html5QrCode.stop();
-      } catch {
-        // Ignore stop errors if already stopped
-      }
-      try {
-        await this.html5QrCode.clear();
-      } catch {
-        // Ignore clear errors
-      }
-    }
-
     this.isRunning = false;
-    this.usingFallback = false;
     this.torchOn = false;
+    this.zoomLevel = 1;
     this.zoomRange = null;
-    this.zoomSteps = [1];
-    this.zoomStepIndex = 0;
   }
 
   async scanFile(file) {
-    // Try fast native/WASM detector first (much faster & handles dense barcodes from phone photos!)
-    const engine = await resolveBarcodeEngine();
-    if (engine?.detector) {
-      const url = URL.createObjectURL(file);
-      try {
-        const img = await new Promise((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error('Không thể đọc ảnh'));
-          el.src = url;
-        });
-
-        const srcW = img.naturalWidth || img.width;
-        const srcH = img.naturalHeight || img.height;
-
-        // Pass 1: Full image (capped at 2000px for crisp bars + speed)
-        const scale = Math.min(1, 2000 / Math.max(srcW, srcH));
-        const w = Math.max(1, Math.round(srcW * scale));
-        const h = Math.max(1, Math.round(srcH * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
-        ctx.drawImage(img, 0, 0, w, h);
-
-        let barcodes = await engine.detector.detect(canvas);
-        let best = pickBestBarcode(barcodes, w, h);
-        if (best?.rawValue) return best.rawValue.trim();
-
-        // Pass 2: Center crop (65% x 65%) in case barcode is small inside a cluttered photo
-        const cx = Math.round(srcW * 0.175);
-        const cy = Math.round(srcH * 0.175);
-        const cw = Math.round(srcW * 0.65);
-        const ch = Math.round(srcH * 0.65);
-        if (cw > 80 && ch > 80) {
-          const cScale = Math.min(1, 1400 / Math.max(cw, ch));
-          canvas.width = Math.round(cw * cScale);
-          canvas.height = Math.round(ch * cScale);
-          ctx.drawImage(img, cx, cy, cw, ch, 0, 0, canvas.width, canvas.height);
-          barcodes = await engine.detector.detect(canvas);
-          best = pickBestBarcode(barcodes, canvas.width, canvas.height);
-          if (best?.rawValue) return best.rawValue.trim();
-        }
-      } catch {
-        // Fall through to html5-qrcode
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
-
-    // Fallback: html5-qrcode file scan
     if (!window.Html5Qrcode) {
-      throw new Error('Không tìm thấy mã vạch trong ảnh.');
+      throw new Error('Thư viện quét mã chưa sẵn sàng');
     }
     const tempScanner = new window.Html5Qrcode('barcode-file-scanner-hidden', {
       experimentalFeatures: { useBarCodeDetectorIfSupported: true },
@@ -762,6 +275,67 @@ export class BarcodeScannerController {
       }
     }
   }
+}
+
+/**
+ * Evaluates a scanned barcode against user-configured multi-barcode filter rules.
+ * Returns { allowed: boolean, reason: string }.
+ */
+export function evaluateBarcodeFilter(rawValue, formatName = '', filter = {}) {
+  const value = String(rawValue || '').trim();
+  const upper = value.toUpperCase();
+  const fmt = String(formatName || '').toUpperCase();
+
+  if (!value) return { allowed: false, reason: 'Mã trống' };
+
+  // 1. 1D Serial only check (backup check in case native BarcodeDetector returns EAN/QR)
+  if (filter.serial1dOnly) {
+    if (/(QR|DATA_MATRIX|AZTEC|PDF_417|EAN|UPC)/i.test(fmt)) {
+      return { allowed: false, reason: `Bỏ qua loại ${fmt}` };
+    }
+    // Also reject standard 13-digit EAN/8-digit EAN purely numeric if no format provided & starts with common EAN patterns?
+    // Keep format check primary; if format is unknown and value is an URL, block it as QR noise
+    if (/^https?:\/\//i.test(value)) {
+      return { allowed: false, reason: 'Bỏ qua link QR' };
+    }
+  }
+
+  // 2. Ignore hyphenated SKU/Model codes (e.g. f08100210-300)
+  if (filter.ignoreHyphen && value.includes('-')) {
+    return { allowed: false, reason: 'Có dấu gạch (-)' };
+  }
+
+  // 3. Minimum length check
+  const minLen = Number(filter.minLength) || 0;
+  if (minLen > 0 && value.length < minLen) {
+    return { allowed: false, reason: `Quá ngắn (<${minLen} ký tự)` };
+  }
+
+  // 4. Required prefixes (comma-separated, e.g. "W26, WT")
+  const includeList = String(filter.prefixInclude || '')
+    .split(/[,;\s]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+  if (includeList.length > 0) {
+    const matched = includeList.some((p) => upper.startsWith(p));
+    if (!matched) {
+      return { allowed: false, reason: `Không bắt đầu bằng ${includeList.join('/')}` };
+    }
+  }
+
+  // 5. Excluded prefixes (comma-separated, e.g. "BOX, TYW, EAN")
+  const excludeList = String(filter.prefixExclude || '')
+    .split(/[,;\s]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+  if (excludeList.length > 0) {
+    const blocked = excludeList.find((p) => upper.startsWith(p));
+    if (blocked) {
+      return { allowed: false, reason: `Thuộc nhóm loại trừ (${blocked})` };
+    }
+  }
+
+  return { allowed: true, reason: '' };
 }
 
 /**
@@ -791,6 +365,7 @@ export class OcrCameraController {
         facingMode: { ideal: this.facingMode },
         width: { ideal: 1920 },
         height: { ideal: 1080 },
+        focusMode: { ideal: 'continuous' },
       },
       audio: false,
     };
@@ -798,15 +373,11 @@ export class OcrCameraController {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch {
-      // Fallback with simpler constraints on older devices
       this.stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: this.facingMode },
         audio: false,
       });
     }
-
-    const track = this.stream.getVideoTracks()[0];
-    await applyOptimalTrackConstraints(track);
 
     this.videoEl.srcObject = this.stream;
     await this.videoEl.play();

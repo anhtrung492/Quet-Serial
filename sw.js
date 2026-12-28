@@ -1,4 +1,4 @@
-const CACHE_NAME = 'serialsnap-v1.1.1';
+const CACHE_NAME = 'serialsnap-v1.2.0';
 
 const APP_SHELL = [
   './',

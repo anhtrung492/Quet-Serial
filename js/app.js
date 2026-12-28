@@ -36,7 +36,7 @@ import {
 import { runGeminiOcr, testGeminiConnection } from './gemini.js';
 import { captureVideoFrame, processPhotoBlob } from './image-utils.js';
 import { runLocalOcr } from './ocr.js';
-import { BarcodeScannerController, OcrCameraController } from './scanner.js';
+import { BarcodeScannerController, OcrCameraController, evaluateBarcodeFilter } from './scanner.js';
 import {
   copyText,
   escapeHtml,
@@ -60,6 +60,8 @@ const DEFAULT_SETTINGS = {
   ocrEngine: 'local', // 'local' | 'gemini'
 
   // Scanner & photo preferences
+  narrowLaser: true,
+  aimConfirm: false,
   continuousScan: false,
   continuousOcr: false,
   ocrAutoSave: false,
@@ -70,6 +72,13 @@ const DEFAULT_SETTINGS = {
   autoUppercase: true,
   darkMode: false,
   imageQuality: 1600,
+
+  // Smart multi-barcode filter rules
+  filter1dOnly: false,
+  filterIgnoreHyphen: false,
+  filterPrefixInclude: '',
+  filterPrefixExclude: '',
+  filterMinLength: 0,
 
   // Google Drive (Apps Script) sync
   driveWebAppUrl: '',
@@ -97,8 +106,11 @@ const state = {
   orderTarget: 0,
   defaultProductName: '',
 
-  // Continuous scan tracking
+  // Continuous scan & Aim-Confirm tracking
   lastContinuousItem: null, // { id, serial, syncTimer }
+  aimCurrentCode: '',
+  aimSeenCodes: [], // up to 4 most recent distinct barcodes seen on current label
+  filterNoticeTimer: null,
 
   // Form / Draft state
   editingItemId: null,
@@ -211,6 +223,8 @@ function applySettingsToUI() {
     if (el && document.activeElement !== el) el.value = val ?? '';
   };
 
+  setChecked('quick-narrow-laser', s.narrowLaser);
+  setChecked('quick-aim-confirm', s.aimConfirm);
   setChecked('quick-continuous-scan', s.continuousScan);
   setChecked('pref-continuous-scan', s.continuousScan);
   setChecked('quick-auto-snap', s.autoSnapOnBarcode);
@@ -223,14 +237,19 @@ function applySettingsToUI() {
   setChecked('pref-uppercase', s.autoUppercase);
   setChecked('pref-dark-mode', s.darkMode);
 
+  // Barcode filter controls sync
+  setChecked('filter-1d-only', s.filter1dOnly);
+  setChecked('filter-ignore-hyphen', s.filterIgnoreHyphen);
+  setValIfUnfocused('filter-prefix-include', s.filterPrefixInclude || '');
+  setValIfUnfocused('filter-prefix-exclude', s.filterPrefixExclude || '');
+  setValIfUnfocused('filter-min-length', s.filterMinLength ? String(s.filterMinLength) : '');
+  updateBarcodeFilterBadge();
+
   const prefQuality = document.getElementById('pref-image-quality');
   if (prefQuality) prefQuality.value = String(s.imageQuality || 1600);
 
-  // Continuous HUD bar visibility when barcode camera is live
-  const contHud = document.getElementById('continuous-hud-bar');
-  if (contHud) {
-    contHud.classList.toggle('hidden', !(barcodeScanner.isRunning && s.continuousScan && state.scanTarget === 'serial'));
-  }
+  // Laser line, Aim-Confirm HUD & Continuous HUD visibility when barcode camera is live
+  updateBarcodeOverlaysVisibility();
 
   // Gemini status
   const hasGemini = Boolean(s.geminiApiKey && s.geminiApiKey.trim());
@@ -366,16 +385,131 @@ async function stopAllCameras() {
   updateOcrCameraUI(false, false);
 }
 
-function updateBarcodeCameraUI(running, torchSupported = false) {
+function updateBarcodeCameraUI(running, torchSupported = false, zoomSupported = false) {
   document.getElementById('barcode-idle').classList.toggle('hidden', running);
   document.getElementById('barcode-hud').classList.toggle('hidden', !running);
   const torchBtn = document.getElementById('btn-barcode-torch');
   torchBtn.classList.toggle('hidden', !torchSupported);
   torchBtn.classList.toggle('active', barcodeScanner.torchOn);
 
-  const showCont = running && state.settings.continuousScan && state.scanTarget === 'serial';
-  document.getElementById('continuous-hud-bar').classList.toggle('hidden', !showCont);
+  const zoomBtn = document.getElementById('btn-barcode-zoom');
+  zoomBtn.classList.toggle('hidden', !(running && zoomSupported));
+  updateZoomButtonLabel(barcodeScanner.zoomLevel);
+
+  updateBarcodeOverlaysVisibility();
   updateBarcodeLiveBadgeText();
+}
+
+function updateZoomButtonLabel(level = 1) {
+  const zoomBtn = document.getElementById('btn-barcode-zoom');
+  if (!zoomBtn) return;
+  const rounded = Math.round(level * 10) / 10;
+  zoomBtn.textContent = `${rounded}x`;
+  zoomBtn.classList.toggle('zoomed', rounded > 1.05);
+}
+
+function updateBarcodeOverlaysVisibility() {
+  const running = barcodeScanner.isRunning;
+  const isSerialTarget = state.scanTarget === 'serial';
+  const showLaser = running && state.settings.narrowLaser && isSerialTarget;
+  const showAim = running && state.settings.aimConfirm && isSerialTarget;
+  const showCont = running && state.settings.continuousScan && isSerialTarget && !showAim;
+
+  document.getElementById('barcode-laser-line')?.classList.toggle('hidden', !showLaser);
+  document.getElementById('aim-confirm-bar')?.classList.toggle('hidden', !showAim);
+  document.getElementById('continuous-hud-bar')?.classList.toggle('hidden', !showCont);
+}
+
+function getBarcodeFilterConfig() {
+  return {
+    serial1dOnly: state.settings.filter1dOnly,
+    ignoreHyphen: state.settings.filterIgnoreHyphen,
+    prefixInclude: state.settings.filterPrefixInclude,
+    prefixExclude: state.settings.filterPrefixExclude,
+    minLength: Number(state.settings.filterMinLength) || 0,
+  };
+}
+
+function updateBarcodeFilterBadge() {
+  const f = getBarcodeFilterConfig();
+  const tags = [];
+  if (f.serial1dOnly) tags.push('Chỉ 1D');
+  if (f.ignoreHyphen) tags.push('Bỏ (-)');
+  if (f.prefixInclude?.trim()) tags.push(`Đầu: ${f.prefixInclude.trim()}`);
+  if (f.prefixExclude?.trim()) tags.push(`Trừ: ${f.prefixExclude.trim()}`);
+  if (f.minLength > 0) tags.push(`≥${f.minLength} ký tự`);
+
+  const card = document.getElementById('barcode-filter-card');
+  const badge = document.getElementById('filter-active-badge');
+  if (!card || !badge) return;
+
+  const hasRules = tags.length > 0;
+  card.classList.toggle('has-rules', hasRules);
+  badge.textContent = hasRules ? tags.join(' • ') : 'Tắt';
+}
+
+function showBarcodeFilterNotice(text) {
+  const el = document.getElementById('barcode-filter-notice');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove('hidden');
+  clearTimeout(state.filterNoticeTimer);
+  state.filterNoticeTimer = setTimeout(() => {
+    el.classList.add('hidden');
+  }, 1900);
+}
+
+function resetAimConfirmState() {
+  state.aimCurrentCode = '';
+  state.aimSeenCodes = [];
+  renderAimConfirmHud();
+}
+
+function renderAimConfirmHud() {
+  const codeEl = document.getElementById('aim-current-code');
+  const pickBtn = document.getElementById('btn-aim-confirm-pick');
+  const chipsEl = document.getElementById('aim-seen-chips');
+  if (!codeEl || !pickBtn || !chipsEl) return;
+
+  if (state.aimCurrentCode) {
+    codeEl.textContent = state.aimCurrentCode;
+    pickBtn.disabled = false;
+  } else {
+    codeEl.textContent = 'Đưa tia ngắm vào mã cần lấy...';
+    pickBtn.disabled = true;
+  }
+
+  chipsEl.innerHTML = '';
+  if (state.aimSeenCodes.length > 1) {
+    chipsEl.classList.remove('hidden');
+    for (const code of state.aimSeenCodes) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `aim-chip${code === state.aimCurrentCode ? ' active' : ''}`;
+      btn.textContent = code;
+      btn.addEventListener('click', () => commitScannedSerial(code));
+      chipsEl.appendChild(btn);
+    }
+  } else {
+    chipsEl.classList.add('hidden');
+  }
+}
+
+function getBarcodeScannerOptions() {
+  if (state.scanTarget === 'order') {
+    return { narrowLaser: false, serial1dOnly: false, debounceMs: 1200 };
+  }
+  return {
+    narrowLaser: Boolean(state.settings.narrowLaser),
+    serial1dOnly: Boolean(state.settings.filter1dOnly),
+    debounceMs: state.settings.aimConfirm ? 450 : 1800,
+  };
+}
+
+async function restartBarcodeCameraIfRunning() {
+  if (!barcodeScanner.isRunning) return;
+  const target = state.scanTarget;
+  await startBarcodeCamera(target);
 }
 
 function updateOcrCameraUI(running, torchSupported = false) {
@@ -458,12 +592,12 @@ function updateContinuousHud(text, showActions = false) {
   document.getElementById('btn-continuous-undo').classList.toggle('hidden', !showActions);
 }
 
-async function handleBarcodeDetected(decodedText) {
+async function handleBarcodeDetected(decodedText, decodedResult = null) {
   let value = String(decodedText || '').trim();
   if (!value) return;
   if (state.settings.autoUppercase) value = value.toUpperCase();
 
-  // Case 1: Scanning into Order Code field
+  // Case 1: Scanning into Order Code field (no serial filter applied)
   if (state.scanTarget === 'order') {
     playScanFeedback(state.settings.soundEnabled);
     state.orderCode = value;
@@ -472,20 +606,42 @@ async function handleBarcodeDetected(decodedText) {
     updateOrderSessionUI();
 
     if (state.settings.continuousScan) {
-      updateBarcodeCameraUI(true, barcodeScanner.checkTorchSupported());
+      await startBarcodeCamera('serial');
       updateContinuousHud(`Đã nhận đơn ${value} — quét Serial hàng hóa`, false);
       showToast(`Đã nhận Mã đơn: ${value}. Tiếp tục quét Serial!`, 'success');
     } else {
       await barcodeScanner.stop();
-      updateBarcodeCameraUI(false, false);
+      updateBarcodeCameraUI(false, false, false);
       showToast(`Đã nhận Mã đơn hàng: ${value}`, 'success');
     }
     return;
   }
 
-  // Case 2: Continuous Scan Mode (Auto-save & keep camera open!)
+  // Apply smart multi-barcode filter rules
+  const formatName = decodedResult?.result?.format?.formatName || '';
+  const check = evaluateBarcodeFilter(value, formatName, getBarcodeFilterConfig());
+  if (!check.allowed) {
+    showBarcodeFilterNotice(`Bỏ qua: ${value} (${check.reason})`);
+    return;
+  }
+
+  // Case 2: Aim & Confirm mode (preview aimed code + chips of seen codes; user taps to pick!)
+  if (state.settings.aimConfirm) {
+    state.aimCurrentCode = value;
+    state.aimSeenCodes = [value, ...state.aimSeenCodes.filter((c) => c !== value)].slice(0, 4);
+    renderAimConfirmHud();
+    return;
+  }
+
+  await commitScannedSerial(value);
+}
+
+async function commitScannedSerial(value) {
+  if (!value) return;
+  resetAimConfirmState();
+
+  // Continuous Scan Mode (Auto-save & keep camera open!)
   if (state.settings.continuousScan) {
-    // Check if duplicate inside current order (or globally if no order set)
     const existingMatches = await findItemsBySerial(value);
     const activeOrderNorm = state.orderCode.trim().toUpperCase();
     const sameOrderDup = activeOrderNorm
@@ -499,7 +655,6 @@ async function handleBarcodeDetected(decodedText) {
       return;
     }
 
-    // Flush any previous pending continuous item so it uploads right away
     flushLastContinuousSync();
     playScanFeedback(state.settings.soundEnabled);
 
@@ -574,7 +729,7 @@ async function handleBarcodeDetected(decodedText) {
     return;
   }
 
-  // Case 3: Standard Single-Scan Mode
+  // Standard Single-Scan Mode
   playScanFeedback(state.settings.soundEnabled);
   if (state.settings.autoSnapOnBarcode) {
     const videoEl = barcodeScanner.getVideoElement();
@@ -589,7 +744,7 @@ async function handleBarcodeDetected(decodedText) {
   }
 
   await barcodeScanner.stop();
-  updateBarcodeCameraUI(false, false);
+  updateBarcodeCameraUI(false, false, false);
 
   setSerialField(value, 'barcode');
   if (!document.getElementById('input-product-name').value.trim() && state.defaultProductName.trim()) {
@@ -652,17 +807,21 @@ async function handleContinuousUndo() {
 async function startBarcodeCamera(target = 'serial') {
   await stopAllCameras();
   state.scanTarget = target;
+  resetAimConfirmState();
   const btn = document.getElementById('btn-start-barcode');
   btn.disabled = true;
   try {
-    const { torchSupported } = await barcodeScanner.start(handleBarcodeDetected);
-    updateBarcodeCameraUI(true, torchSupported);
+    const { torchSupported, zoomSupported } = await barcodeScanner.start(
+      handleBarcodeDetected,
+      getBarcodeScannerOptions()
+    );
+    updateBarcodeCameraUI(true, torchSupported, zoomSupported);
     if (state.settings.continuousScan && target === 'serial') {
       updateContinuousHud('Sẵn sàng quét liên tục — đưa mã vào khung', false);
     }
   } catch (err) {
     state.scanTarget = 'serial';
-    updateBarcodeCameraUI(false, false);
+    updateBarcodeCameraUI(false, false, false);
     showToast(err.message || 'Không thể mở camera quét mã', 'error', 4200);
   } finally {
     btn.disabled = false;
@@ -1959,7 +2118,12 @@ function bindEvents() {
     flushLastContinuousSync();
     await barcodeScanner.stop();
     state.scanTarget = 'serial';
-    updateBarcodeCameraUI(false, false);
+    resetAimConfirmState();
+    updateBarcodeCameraUI(false, false, false);
+  });
+  document.getElementById('btn-barcode-zoom').addEventListener('click', async () => {
+    const level = await barcodeScanner.cycleZoom();
+    updateZoomButtonLabel(level);
   });
   document.getElementById('btn-barcode-torch').addEventListener('click', async () => {
     const on = await barcodeScanner.toggleTorch();
@@ -1967,15 +2131,35 @@ function bindEvents() {
   });
   document.getElementById('btn-barcode-switch').addEventListener('click', async () => {
     try {
-      const { torchSupported } = await barcodeScanner.switchCamera(handleBarcodeDetected);
-      updateBarcodeCameraUI(true, torchSupported);
+      const { torchSupported, zoomSupported } = await barcodeScanner.switchCamera(
+        handleBarcodeDetected,
+        getBarcodeScannerOptions()
+      );
+      updateBarcodeCameraUI(true, torchSupported, zoomSupported);
     } catch (err) {
       showToast(err.message || 'Không thể đổi camera', 'error');
+    }
+  });
+  document.getElementById('btn-aim-confirm-pick').addEventListener('click', async () => {
+    if (state.aimCurrentCode) {
+      await commitScannedSerial(state.aimCurrentCode);
     }
   });
   document.getElementById('btn-continuous-snap-product').addEventListener('click', handleContinuousSnapProduct);
   document.getElementById('btn-continuous-undo').addEventListener('click', handleContinuousUndo);
 
+  document.getElementById('quick-narrow-laser').addEventListener('change', async (e) => {
+    saveSettings({ narrowLaser: e.target.checked });
+    await restartBarcodeCameraIfRunning();
+  });
+  document.getElementById('quick-aim-confirm').addEventListener('change', async (e) => {
+    saveSettings({ aimConfirm: e.target.checked });
+    resetAimConfirmState();
+    await restartBarcodeCameraIfRunning();
+    if (e.target.checked) {
+      showToast('Đã bật Nhắm & Chốt: camera hiển thị mã trước, chạm Chốt mã để lưu!', 'info', 2600);
+    }
+  });
   document.getElementById('quick-continuous-scan').addEventListener('change', (e) => {
     saveSettings({ continuousScan: e.target.checked });
     if (e.target.checked) {
@@ -1984,6 +2168,48 @@ function bindEvents() {
   });
   document.getElementById('quick-auto-snap').addEventListener('change', (e) => {
     saveSettings({ autoSnapOnBarcode: e.target.checked });
+  });
+
+  // Smart Multi-Barcode Filter controls
+  const toggleFilterCard = () => {
+    document.getElementById('barcode-filter-card').classList.toggle('collapsed');
+  };
+  document.getElementById('btn-toggle-barcode-filter').addEventListener('click', toggleFilterCard);
+  document.getElementById('btn-toggle-barcode-filter').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleFilterCard();
+    }
+  });
+  document.getElementById('filter-1d-only').addEventListener('change', async (e) => {
+    saveSettings({ filter1dOnly: e.target.checked });
+    await restartBarcodeCameraIfRunning();
+  });
+  document.getElementById('filter-ignore-hyphen').addEventListener('change', (e) => {
+    saveSettings({ filterIgnoreHyphen: e.target.checked });
+  });
+  document.getElementById('filter-prefix-include').addEventListener('input', (e) => {
+    saveSettings({ filterPrefixInclude: e.target.value });
+  });
+  document.getElementById('filter-prefix-exclude').addEventListener('input', (e) => {
+    saveSettings({ filterPrefixExclude: e.target.value });
+  });
+  document.getElementById('filter-min-length').addEventListener('input', (e) => {
+    saveSettings({ filterMinLength: Math.max(0, Number(e.target.value) || 0) });
+  });
+  document.getElementById('btn-reset-barcode-filter').addEventListener('click', async () => {
+    document.getElementById('filter-prefix-include').value = '';
+    document.getElementById('filter-prefix-exclude').value = '';
+    document.getElementById('filter-min-length').value = '';
+    saveSettings({
+      filter1dOnly: false,
+      filterIgnoreHyphen: false,
+      filterPrefixInclude: '',
+      filterPrefixExclude: '',
+      filterMinLength: 0,
+    });
+    await restartBarcodeCameraIfRunning();
+    showToast('Đã xóa toàn bộ bộ lọc mã vạch', 'info', 1600);
   });
   document.getElementById('btn-barcode-from-file').addEventListener('click', () => {
     document.getElementById('file-barcode-image').click();
