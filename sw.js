@@ -1,4 +1,4 @@
-const CACHE_NAME = 'quet-serial-v1.5.0';
+const CACHE_NAME = 'serialsnap-v1.1.1';
 
 const APP_SHELL = [
   './',
@@ -10,7 +10,6 @@ const APP_SHELL = [
   './js/db.js',
   './js/export.js',
   './js/gemini.js',
-  './js/grouping.js',
   './js/image-utils.js',
   './js/ocr.js',
   './js/scanner.js',
@@ -23,20 +22,7 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) =>
-        Promise.all(
-          APP_SHELL.map((url) =>
-            fetch(new Request(url, { cache: 'reload' }))
-              .then((res) => {
-                if (res && res.ok) return cache.put(url, res);
-              })
-              .catch(() => {})
-          )
-        )
-      )
-      .then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
   );
 });
 
@@ -69,10 +55,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin app files: Network-first with HTTP revalidation (prevents GitHub Pages 10-min cache skew!)
+  // Same-origin app files: Network-first with cache fallback (so GitHub Pages updates appear quickly)
   if (url.origin === self.location.origin) {
     event.respondWith(
-      fetch(req, { cache: 'no-cache' })
+      fetch(req)
         .then((res) => {
           if (res && res.status === 200 && res.type === 'basic') {
             const copy = res.clone();
@@ -80,19 +66,14 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() =>
-          caches
-            .match(req, { ignoreSearch: true })
-            .then((cached) => cached || caches.match('./index.html'))
-        )
+        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
     );
     return;
   }
 
-  // Pinned CDN libraries, WASM binaries & fonts: Cache-first with background update
+  // Pinned CDN libraries & fonts: Cache-first with background update
   if (
     url.hostname === 'cdn.jsdelivr.net' ||
-    url.hostname === 'fastly.jsdelivr.net' ||
     url.hostname === 'fonts.googleapis.com' ||
     url.hostname === 'fonts.gstatic.com'
   ) {

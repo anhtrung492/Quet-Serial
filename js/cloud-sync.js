@@ -13,14 +13,14 @@ const TELEGRAM_API_BASE = 'https://api.telegram.org';
  * Ready-to-paste Google Apps Script source embedded for 1-tap copy inside Settings.
  */
 export const GOOGLE_APPS_SCRIPT_CODE = `function doGet() {
-  return jsonResponse({ ok: true, service: 'Quet Serial Drive Sync', time: new Date().toISOString() });
+  return jsonResponse({ ok: true, service: 'SerialSnap Drive Sync', time: new Date().toISOString() });
 }
 
 function doPost(e) {
   try {
     var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var action = payload.action || 'upload';
-    var rootName = sanitizeName(payload.rootFolderName || 'QuetSerial_XuatKho');
+    var rootName = sanitizeName(payload.rootFolderName || 'SerialSnap_XuatKho');
     var rootFolder = getOrCreateFolder(DriveApp.getRootFolder(), rootName);
 
     if (action === 'ping') {
@@ -34,8 +34,8 @@ function doPost(e) {
     var targetFolder = getOrCreateFolder(rootFolder, monthName);
 
     if (payload.groupByOrder !== false) {
-      var customerFolder = item.customer ? sanitizeName(item.customer) : 'Chua_Nhap_Khach_Hang';
-      targetFolder = getOrCreateFolder(targetFolder, customerFolder);
+      var orderFolder = item.orderCode ? sanitizeName(item.orderCode) : 'Khong_Co_Ma_Don';
+      targetFolder = getOrCreateFolder(targetFolder, orderFolder);
     }
 
     var fileUrls = [];
@@ -60,7 +60,7 @@ function getOrCreateFolder(parent, name) {
 }
 
 function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
-  var sheetName = 'Nhat_Ky_Xuat_Kho_QuetSerial';
+  var sheetName = 'Nhat_Ky_Xuat_Kho_SerialSnap';
   var files = rootFolder.getFilesByName(sheetName);
   var ss;
   if (files.hasNext()) {
@@ -72,15 +72,15 @@ function appendToLogSheet(rootFolder, item, folderUrl, fileUrls) {
     try { DriveApp.getRootFolder().removeFile(ssFile); } catch (e) {}
     var s0 = ss.getActiveSheet();
     s0.setName('XuatKho');
-    s0.appendRow(['Thời gian', 'Tên khách hàng', 'Tên hàng hóa', 'Số Serial', 'Cách nhập', 'Số ảnh', 'Thư mục Drive', 'Link ảnh']);
-    s0.getRange(1, 1, 1, 8).setFontWeight('bold');
+    s0.appendRow(['Thời gian', 'Mã đơn hàng', 'Khách hàng', 'Số Serial', 'Tên hàng hóa', 'Model', 'Ghi chú', 'Cách nhập', 'Số ảnh', 'Thư mục Drive', 'Link ảnh']);
+    s0.getRange(1, 1, 1, 11).setFontWeight('bold');
     s0.setFrozenRows(1);
   }
   var sheet = ss.getSheets()[0];
   var timeStr = Utilities.formatDate(item.createdAt ? new Date(item.createdAt) : new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy HH:mm:ss');
   var serialVal = String(item.serial || '');
   if (/^\\d{8,}$/.test(serialVal) || /^0\\d+/.test(serialVal)) serialVal = "'" + serialVal;
-  sheet.appendRow([timeStr, item.customer || '', item.productName || '', serialVal, item.scanMethod || '', fileUrls.length, folderUrl, fileUrls.join('\\n')]);
+  sheet.appendRow([timeStr, item.orderCode || '', item.customer || '', serialVal, item.productName || '', item.model || '', item.notes || '', item.scanMethod || '', fileUrls.length, folderUrl, fileUrls.join('\\n')]);
   return ss.getUrl();
 }
 
@@ -93,22 +93,30 @@ function jsonResponse(obj) {
 }`;
 
 function buildPhotoName(item, photo, index) {
-  const customerPart = item.customer ? `${sanitizeFilename(item.customer)}_` : '';
+  const orderPart = item.orderCode ? `${sanitizeFilename(item.orderCode)}_` : '';
   const serialPart = sanitizeFilename(item.serial || item.id);
   const num = String(index + 1).padStart(2, '0');
   const tag = photo.type === 'serial' ? 'tem-serial' : 'hang-hoa';
-  return `${customerPart}${serialPart}_${num}_${tag}.jpg`;
+  return `${orderPart}${serialPart}_${num}_${tag}.jpg`;
 }
 
 function buildTelegramCaption(item, photoCount) {
   const lines = [];
+  if (item.orderCode) {
+    lines.push(`📦 ĐƠN HÀNG: ${item.orderCode}`);
+  } else {
+    lines.push(`📦 XUẤT KHO SERIAL`);
+  }
+  lines.push(`🔢 Serial: ${item.serial}`);
+  if (item.productName || item.model) {
+    lines.push(`🏷️ Hàng hóa: ${[item.productName, item.model].filter(Boolean).join(' — ')}`);
+  }
   if (item.customer) {
     lines.push(`👤 Khách hàng: ${item.customer}`);
   }
-  if (item.productName) {
-    lines.push(`📦 Hàng hóa: ${item.productName}`);
+  if (item.notes) {
+    lines.push(`📝 Ghi chú: ${item.notes}`);
   }
-  lines.push(`🔢 Serial: ${item.serial}`);
   lines.push(`🕒 ${formatDateTime(item.createdAt)} • ${methodLabel(item.scanMethod)}${photoCount ? ` • ${photoCount} ảnh` : ''}`);
   // Telegram photo captions have a 1024-char limit
   return lines.join('\n').slice(0, 1000);
@@ -133,22 +141,42 @@ async function telegramPostForm(botToken, method, formData) {
 
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) {
+    // Helpful hint when a Telegram group was upgraded to a Supergroup (-100...)
+    const migratedId = data?.parameters?.migrate_to_chat_id;
+    if (migratedId) {
+      throw new Error(`Nhóm Telegram đã nâng cấp lên Supergroup — hãy đổi Chat ID thành: ${migratedId}`);
+    }
+    if (res.status === 401) {
+      throw new Error('Bot Token không đúng (HTTP 401). Hãy kiểm tra lại mã lấy từ @BotFather.');
+    }
+    if (res.status === 400 && /chat not found/i.test(data?.description || '')) {
+      throw new Error('Không tìm thấy Chat ID. Hãy đảm bảo đã bấm Start với bot hoặc thêm bot vào nhóm!');
+    }
     throw new Error(data?.description || `Lỗi Telegram API (HTTP ${res.status})`);
   }
   return data.result;
 }
 
 /**
- * Auto-discovers recent Chat IDs (personal chat or group) that messaged the bot.
+ * Auto-discovers recent Chat IDs (personal chat, group, supergroup, channel)
+ * using negative offset so it always reads the MOST RECENT updates.
  */
 export async function detectTelegramChats(botToken) {
   const token = String(botToken || '').trim();
   if (!token) throw new Error('Vui lòng nhập Bot Token trước.');
 
-  const url = `${TELEGRAM_API_BASE}/bot${encodeURIComponent(token)}/getUpdates?limit=25`;
-  const res = await fetch(url);
+  const url = `${TELEGRAM_API_BASE}/bot${encodeURIComponent(token)}/getUpdates?offset=-25&limit=25`;
+  let res;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new Error('Không thể kết nối tới Telegram API. Kiểm tra mạng của bạn.');
+  }
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.ok) {
+    if (res.status === 409) {
+      throw new Error('Bot này đang bật Webhook ở ứng dụng khác nên không tự dò Chat ID được. Hãy nhập Chat ID thủ công hoặc tạo bot mới.');
+    }
     throw new Error(data?.description || 'Bot Token không hợp lệ');
   }
 
@@ -185,7 +213,7 @@ export async function testTelegramConnection({ botToken, chatId, threadId = '' }
   }
   fd.append(
     'text',
-    `✅ Kết nối Quét Serial thành công!\n🕒 ${formatDateTime(Date.now())}\nẢnh & số Serial xuất kho sẽ được gửi vào đây.`
+    `✅ Kết nối SerialSnap thành công!\n🕒 ${formatDateTime(Date.now())}\nẢnh & số Serial xuất kho sẽ được gửi vào đây.`
   );
 
   return telegramPostForm(botToken, 'sendMessage', fd);
@@ -290,14 +318,14 @@ async function postAppsScript(webAppUrl, payload) {
   return data;
 }
 
-export async function testDriveConnection({ webAppUrl, rootFolderName = 'QuetSerial_XuatKho' }) {
+export async function testDriveConnection({ webAppUrl, rootFolderName = 'SerialSnap_XuatKho' }) {
   return postAppsScript(webAppUrl, {
     action: 'ping',
     rootFolderName,
   });
 }
 
-export async function syncItemToDrive(item, photos, { webAppUrl, rootFolderName = 'QuetSerial_XuatKho', groupByOrder = true }) {
+export async function syncItemToDrive(item, photos, { webAppUrl, rootFolderName = 'SerialSnap_XuatKho', groupByOrder = true }) {
   const encodedPhotos = [];
   const validPhotos = (photos || []).filter((p) => p?.blob);
 
@@ -318,8 +346,11 @@ export async function syncItemToDrive(item, photos, { webAppUrl, rootFolderName 
     item: {
       id: item.id,
       serial: item.serial,
+      orderCode: item.orderCode || '',
       customer: item.customer || '',
       productName: item.productName || '',
+      model: item.model || '',
+      notes: item.notes || '',
       scanMethod: methodLabel(item.scanMethod),
       createdAt: item.createdAt,
     },
